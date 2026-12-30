@@ -1,0 +1,77 @@
+package app.lucy.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+class HttpException(val status: Int) : IOException("The server answered $status")
+
+/** The few GET requests Lucy makes. No accounts, no cookies kept, nothing about the user is sent. */
+object Http {
+    private const val AGENT = "Lucy/1.0 (Android music player)"
+    const val DESKTOP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+
+    fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+
+    private fun open(url: String, headers: Map<String, String>): HttpURLConnection =
+        (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            setRequestProperty("User-Agent", AGENT)
+            headers.forEach(::setRequestProperty)
+        }
+
+    suspend fun text(url: String, headers: Map<String, String> = emptyMap(), limit: Int = 8_000_000): String = withContext(Dispatchers.IO) {
+        val c = open(url, headers)
+        try {
+            if (c.responseCode !in 200..299) throw HttpException(c.responseCode)
+            val out = java.io.ByteArrayOutputStream()
+            c.inputStream.use { input ->
+                val buffer = ByteArray(16_384)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                    if (out.size() > limit) throw IOException("The answer was too large")
+                }
+            }
+            out.toString("UTF-8")
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** Downloads to `name.part`, checks the size, then renames, so a broken file never looks finished. */
+    suspend fun download(url: String, target: File, progress: (Float) -> Unit) = withContext(Dispatchers.IO) {
+        val part = File(target.path + ".part")
+        val c = open(url, emptyMap())
+        try {
+            if (c.responseCode !in 200..299) throw HttpException(c.responseCode)
+            val total = c.contentLengthLong
+            var done = 0L
+            c.inputStream.use { input ->
+                part.outputStream().use { out ->
+                    val buffer = ByteArray(65_536)
+                    while (true) {
+                        kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.let { if (!it.isActive) throw kotlinx.coroutines.CancellationException() }
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                        done += n
+                        if (total > 0) progress(done.toFloat() / total)
+                    }
+                    out.fd.sync()
+                }
+            }
+            if (done == 0L || total > 0 && done != total) throw IOException("The download stopped early")
+            if (!part.renameTo(target)) throw IOException("Could not store the file")
+        } finally {
+            part.delete()
+            c.disconnect()
+        }
+    }
+}

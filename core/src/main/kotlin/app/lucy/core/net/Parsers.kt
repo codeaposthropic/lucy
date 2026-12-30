@@ -1,0 +1,182 @@
+package app.lucy.core.net
+
+import app.lucy.core.Lyrics
+import app.lucy.core.Track
+import app.lucy.core.TrackKind
+import app.lucy.core.VideoCandidate
+import app.lucy.core.parseLrc
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlin.math.abs
+
+/** Turns service responses into models. No network here, so every shape can be tested from fixtures. */
+
+private val JSON = Json { ignoreUnknownKeys = true; isLenient = true }
+
+private fun JsonElement?.obj() = this as? JsonObject
+private fun JsonElement?.arr() = this as? JsonArray
+private fun JsonElement?.str() = (this as? JsonPrimitive)?.contentOrNull
+private fun JsonElement?.num() = (this as? JsonPrimitive)?.doubleOrNull
+private fun JsonElement?.at(vararg path: String): JsonElement? = path.fold(this) { e, k -> e.obj()?.get(k) }
+
+object ITunes {
+    fun parse(body: String): List<Track> = JSON.parseToJsonElement(body).at("results").arr().orEmpty().mapNotNull { item ->
+        val o = item.obj() ?: return@mapNotNull null
+        val id = o["trackId"].num()?.toLong() ?: return@mapNotNull null
+        val preview = o["previewUrl"].str() ?: return@mapNotNull null
+        Track(
+            id = "r$id", kind = TrackKind.REMOTE,
+            title = o["trackName"].str() ?: return@mapNotNull null,
+            artist = o["artistName"].str().orEmpty(),
+            album = o["collectionName"].str().orEmpty(),
+            trackNo = o["trackNumber"].num()?.toInt(), discNo = o["discNumber"].num()?.toInt(),
+            year = o["releaseDate"].str()?.take(4)?.toIntOrNull(),
+            genre = o["primaryGenreName"].str(),
+            duration = (o["trackTimeMillis"].num() ?: 0.0) / 1000,
+            codec = "AAC", coverUrl = o["artworkUrl100"].str()?.let(::cover600), previewUrl = preview,
+        )
+    }
+
+    /** Apple's artwork addresses carry the size, so the 600 px square is a rename away. */
+    fun cover600(url: String) = url.replace(Regex("""/\d+x\d+(bb)?(-\d+)?\.(jpg|png|webp)$"""), "/600x600bb.jpg")
+}
+
+/** Audius: free full songs. Anonymous reads are allowed by its published API description. */
+object Audius {
+    const val BASE = "https://api.audius.co/v1"
+
+    fun parse(body: String): List<Track> = JSON.parseToJsonElement(body).at("data").arr().orEmpty().mapNotNull { e ->
+        fun flag(k: String, default: Boolean) = (e.at(k) as? JsonPrimitive)?.booleanOrNull ?: default
+        val id = e.at("id").str() ?: return@mapNotNull null
+        // Only what anyone may hear in full: nothing hidden, deleted, paid or token-gated.
+        if (!flag("is_streamable", true) || flag("is_stream_gated", false) || flag("is_delete", false) || flag("is_unlisted", false)) return@mapNotNull null
+        if ((e.at("access", "stream") as? JsonPrimitive)?.booleanOrNull == false) return@mapNotNull null
+        val art = e.at("artwork")
+        Track(
+            id = "a$id", kind = TrackKind.REMOTE,
+            title = e.at("title").str()?.trim() ?: return@mapNotNull null,
+            artist = e.at("user", "name").str().orEmpty().trim(),
+            album = e.at("album_backlink", "playlist_name").str().orEmpty(),
+            year = e.at("release_date").str()?.let { Regex("\\d{4}").find(it)?.value?.toInt() },
+            genre = e.at("genre").str(), duration = e.at("duration").num() ?: 0.0, codec = "MP3",
+            coverUrl = art.at("480x480").str() ?: art.at("1000x1000").str() ?: art.at("150x150").str(),
+            streamUrl = "$BASE/tracks/$id/stream",
+            downloadable = flag("is_downloadable", false) && !flag("is_download_gated", false),
+            pageUrl = e.at("permalink").str()?.let { if (it.startsWith("/")) "https://audius.co$it" else it },
+        )
+    }
+}
+
+object LrcLib {
+    fun parseOne(body: String): Lyrics? = lyrics(JSON.parseToJsonElement(body))
+
+    /** Search results, closest duration first, synced before plain. */
+    fun parseSearch(body: String, duration: Double): Lyrics? {
+        val items = JSON.parseToJsonElement(body).arr().orEmpty()
+        val sorted = items.sortedWith(
+            compareBy<JsonElement> { it.at("syncedLyrics").str().isNullOrBlank() }
+                .thenBy { if (duration > 0) abs((it.at("duration").num() ?: 1e6) - duration) else 0.0 },
+        )
+        return sorted.firstNotNullOfOrNull(::lyrics)
+    }
+
+    private fun lyrics(o: JsonElement): Lyrics? {
+        val text = o.at("syncedLyrics").str()?.takeIf { it.isNotBlank() } ?: o.at("plainLyrics").str() ?: return null
+        return parseLrc(text, "LRCLIB", o.at("duration").num())
+    }
+}
+
+object YouTube {
+    const val MAX_CANDIDATES = 6
+
+    /** Reads the results embedded in the desktop search page. */
+    fun parseSearchPage(html: String): List<VideoCandidate> {
+        val json = extractObject(html, "ytInitialData") ?: return emptyList()
+        val out = LinkedHashMap<String, VideoCandidate>()
+        fun visit(e: JsonElement) {
+            if (out.size >= 20) return
+            when (e) {
+                is JsonObject -> {
+                    e["videoRenderer"].obj()?.let { r -> candidate(r)?.let { out.putIfAbsent(it.videoId, it) } }
+                    e["lockupViewModel"].obj()?.let { r -> lockup(r)?.let { out.putIfAbsent(it.videoId, it) } }
+                    for ((k, v) in e) if (k != "videoRenderer" && k != "lockupViewModel" && k != "adSlotRenderer") visit(v)
+                }
+                is JsonArray -> e.forEach(::visit)
+                else -> {}
+            }
+        }
+        visit(JSON.parseToJsonElement(json))
+        return out.values.toList()
+    }
+
+    private fun text(e: JsonElement?) = e.at("simpleText").str() ?: e.at("content").str() ?: e.at("runs").arr()?.joinToString("") { it.at("text").str().orEmpty() }
+
+    private fun candidate(r: JsonObject): VideoCandidate? {
+        val id = r["videoId"].str() ?: return null
+        // Live streams have no length and can never start at 0:00.
+        val duration = parseClock(text(r["lengthText"])) ?: return null
+        return VideoCandidate(id, text(r["title"]) ?: return null, text(r["ownerText"]) ?: text(r["longBylineText"]).orEmpty(), duration)
+    }
+
+    /** The newer card layout: same facts, different nesting. */
+    private fun lockup(r: JsonObject): VideoCandidate? {
+        if (r["contentType"].str()?.contains("VIDEO") != true) return null
+        val id = r["contentId"].str() ?: return null
+        val meta = r["metadata"].at("lockupMetadataViewModel")
+        val title = text(meta.at("title")) ?: return null
+        val channel = meta.at("metadata", "contentMetadataViewModel", "metadataRows").arr()?.firstOrNull()
+            .at("metadataParts").arr()?.firstOrNull().let { text(it.at("text")) }.orEmpty()
+        val duration = findClock(r["contentImage"] ?: return null) ?: return null
+        return VideoCandidate(id, title, channel, duration)
+    }
+
+    private fun findClock(e: JsonElement): Int? = when (e) {
+        is JsonPrimitive -> if (e.isString) parseClock(e.content) else null
+        is JsonArray -> e.firstNotNullOfOrNull(::findClock)
+        is JsonObject -> e.values.firstNotNullOfOrNull(::findClock)
+    }
+
+    fun parseClock(s: String?): Int? {
+        if (s == null || !Regex("""\d{1,2}(:\d{2}){1,2}""").matches(s.trim())) return null
+        return s.trim().split(':').fold(0) { a, p -> a * 60 + p.toInt() }
+    }
+
+    /** Finds `name = {...}` and returns the balanced object. */
+    private fun extractObject(html: String, name: String): String? {
+        var from = 0
+        while (true) {
+            val at = html.indexOf(name, from).takeIf { it >= 0 } ?: return null
+            from = at + name.length
+            val open = html.indexOf('{', at)
+            if (open < 0 || open - at > 40 || '=' !in html.substring(at, open)) continue
+            var depth = 0
+            var quoted = false
+            var i = open
+            while (i < html.length) {
+                val c = html[i]
+                if (quoted) { if (c == '\\') i++ else if (c == '"') quoted = false }
+                else when (c) { '"' -> quoted = true; '{' -> depth++; '}' -> if (--depth == 0) return html.substring(open, i + 1) }
+                i++
+            }
+            return null
+        }
+    }
+
+    // Data API v3, used when the user adds a key.
+    fun parseApiSearch(body: String): List<String> = JSON.parseToJsonElement(body).at("items").arr().orEmpty().mapNotNull { it.at("id", "videoId").str() }
+
+    fun parseApiVideos(body: String): List<VideoCandidate> = JSON.parseToJsonElement(body).at("items").arr().orEmpty().mapNotNull {
+        VideoCandidate(
+            it.at("id").str() ?: return@mapNotNull null, it.at("snippet", "title").str().orEmpty(), it.at("snippet", "channelTitle").str().orEmpty(),
+            runCatching { java.time.Duration.parse(it.at("contentDetails", "duration").str()).seconds.toInt() }.getOrDefault(0),
+        )
+    }
+
+    fun parseOEmbed(body: String): Pair<String, String>? = JSON.parseToJsonElement(body).let { (it.at("title").str() ?: return null) to it.at("author_name").str().orEmpty() }
+}

@@ -1,0 +1,136 @@
+package app.lucy.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import app.lucy.R
+import app.lucy.core.Album
+import app.lucy.core.LibraryFilter
+import app.lucy.core.filterTracks
+import app.lucy.core.groupAlbums
+
+@Composable
+fun HomeScreen(padding: PaddingValues) {
+    val model = LocalModel.current
+    val data by model.library.store.state.collectAsState()
+    val now by model.now.collectAsState()
+    val settings by model.settings.collectAsState()
+    val demos = remember(data.demoLikes) { model.library.demoTracks(data) }
+    val albums = remember(data.tracks) { groupAlbums(data.tracks.filter { it.uri != null }).sortedByDescending { a -> a.tracks.maxOf { it.addedAt } }.take(12) }
+    var query by remember { mutableStateOf("") }
+    LazyColumn(contentPadding = padding, modifier = Modifier.fillMaxSize()) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Label("Lucy", Type.hero, modifier = Modifier.weight(1f))
+                Row(Modifier.height(44.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClickLabel = "Choose output profile") { model.sheet = Sheet.Devices }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Glyph(profileIcon(settings.activeProfile), accent, 17.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Label(settings.profile.name, Type.small, Ink.soft)
+                }
+            }
+        }
+        item {
+            Field(query, "Find any song, artist or album", Modifier.padding(horizontal = 20.dp), R.drawable.ic_search, onSubmit = {
+                if (query.isNotBlank()) { model.search = query.trim(); model.tab = Tab.DISCOVER; query = "" }
+            }) { query = it }
+        }
+        item { ImportCard(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp)) }
+        if (data.tracks.none { it.uri != null }) item {
+            Column(Modifier.padding(horizontal = 20.dp).padding(top = 30.dp)) {
+                Label("Bring your music in", Type.title)
+                Label("Lucy plays the files already on this phone. Nothing is uploaded, and it all works without internet.", Type.body, Ink.soft, Modifier.padding(top = 6.dp, bottom = 16.dp), lines = 4)
+                AddMusicButtons()
+            }
+        }
+        if (albums.isNotEmpty()) {
+            item { SectionTitle("Recently added") }
+            item { AlbumShelf(albums) }
+        }
+        val counts = listOf(LibraryFilter.LOSSLESS to "FLAC & lossless", LibraryFilter.HIRES to "24-bit hi-res", LibraryFilter.LIKED to "Favorites")
+        if (data.tracks.isNotEmpty()) {
+            item { SectionTitle("Collections") }
+            items(counts) { (kind, name) ->
+                val n = remember(data, kind) { filterTracks(data.tracks, kind, "").size }
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button) { model.detail = Detail.Smart(kind); model.tab = Tab.LIBRARY }.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Label(name, Type.row, modifier = Modifier.weight(1f))
+                    Label("$n", Type.mono, Ink.faint)
+                    Glyph(R.drawable.ic_chevron_right, Ink.faint, 18.dp, Modifier.padding(start = 10.dp))
+                }
+            }
+        }
+        item { SectionTitle("Demo songs", note = "Made on your phone, in 24-bit, with synced lyrics. Good for trying the EQ.") }
+        items(demos, key = { it.id }) { t -> TrackRow(t, now.track?.id == t.id) { model.play(t, demos) } }
+    }
+}
+
+@Composable
+fun AlbumShelf(albums: List<Album>) {
+    val model = LocalModel.current
+    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        items(albums, key = { it.key }) { a ->
+            Column(Modifier.width(138.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { model.open(a); model.tab = Tab.LIBRARY }) {
+                Cover(a.tracks[0], Modifier.fillMaxWidth())
+                Label(a.title, Type.row, modifier = Modifier.padding(top = 8.dp))
+                Label(a.artist, Type.small, Ink.soft)
+            }
+        }
+    }
+}
+
+@Composable
+fun ImportCard(modifier: Modifier = Modifier) {
+    val model = LocalModel.current
+    val progress by model.app.importer.progress.collectAsState()
+    val p = progress ?: return
+    var details by remember { mutableStateOf(false) }
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Ink.surface).padding(start = 16.dp, top = 6.dp, end = 4.dp, bottom = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Label(if (p.running) "Importing music" else if (p.total == 0) "No music found there" else if (p.added > 0) "Added ${p.added} ${if (p.added == 1) "song" else "songs"}" else "Nothing new", Type.row)
+                if (p.running) Label(p.current, Type.small, Ink.faint)
+            }
+            if (p.running) Label("${p.done}/${p.total}", Type.mono, Ink.soft)
+            IconAction(R.drawable.ic_x, if (p.running) "Stop import" else "Dismiss", Ink.soft, 18.dp) { if (p.running) model.app.importer.cancel() else model.app.importer.dismiss() }
+        }
+        if (p.running) Box(Modifier.fillMaxWidth().padding(end = 12.dp, top = 4.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Ink.line)) {
+            Box(Modifier.fillMaxWidth(if (p.total > 0) p.done.toFloat() / p.total else 0f).height(3.dp).background(accent))
+        }
+        val notes = listOfNotNull(
+            p.duplicates.takeIf { it > 0 }?.let { "$it already here" },
+            p.rejected.size.takeIf { it > 0 }?.let { "$it refused" },
+            p.playlist?.let { "Playlist \"$it\" is ready" },
+        )
+        if (notes.isNotEmpty()) Label(notes.joinToString("  ·  "), Type.small, Ink.soft, Modifier.padding(top = 8.dp), lines = 2)
+        if (p.rejected.isNotEmpty()) {
+            Box(Modifier.heightIn(min = 40.dp).clickable(role = Role.Button) { details = !details }, contentAlignment = Alignment.CenterStart) { Label(if (details) "Hide details" else "Why?", Type.small, accent) }
+            if (details) p.rejected.take(20).forEach { (name, why) -> Label("$name: $why", Type.small, Ink.faint, Modifier.padding(end = 12.dp, bottom = 4.dp), lines = 2) }
+        }
+    }
+}
