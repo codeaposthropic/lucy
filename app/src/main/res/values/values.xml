@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Lucy</string>
+    <color name="base">#050507</color>
+    <style name="Theme.Lucy" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/base</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

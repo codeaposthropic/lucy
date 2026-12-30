@@ -1,0 +1,103 @@
+package app.lucy.core
+
+import app.lucy.core.net.*
+import kotlin.test.*
+
+class TextTest {
+    @Test fun `parses lrc`() {
+        val l = parseLrc("\uFEFF[ti:Song]\n[offset:+500]\n[00:12.50][01:02.5]Again\n[00:01.250]First <00:01.50>word\n[00:20]", "x")!!
+        assertTrue(l.synced)
+        assertEquals(listOf(0.75, 12.0, 19.5, 62.0), l.lines.map { it.time })
+        assertEquals("First word", l.lines[0].text)
+        assertFalse(parseLrc("one\n\ntwo\n", "x")!!.synced)
+        assertNull(parseLrc("[ar:Nobody]\n\n", "x"))
+    }
+
+    @Test fun `active line and timing`() {
+        val lines = listOf(LyricLine(1.0, "a"), LyricLine(3.0, "b"), LyricLine(5.0, "c"))
+        assertEquals(listOf(-1, 0, 0, 1, 2), listOf(0.5, 1.0, 2.9, 3.0, 99.0).map { activeLine(lines, it) })
+        // With 200 ms of Bluetooth delay a line lights up 200 ms later on the clock.
+        val bt = LyricTiming(latencyMs = 200)
+        assertEquals(0, activeLine(lines, bt.lyricTime(3.1))); assertEquals(1, activeLine(lines, bt.lyricTime(3.21)))
+        // Tapping a line in a clip makes it active at once and it stays in step.
+        val clip = LyricTiming(nudgeMs = 250, latencyMs = 160).aligned(3.0, 12.0)
+        assertEquals(1, activeLine(lines, clip.lyricTime(12.0))); assertEquals(2, activeLine(lines, clip.lyricTime(14.0)))
+        assertEquals(1, activeLine(lines, bt.lyricTime(bt.seekFor(3.0))))
+    }
+
+    @Test fun `cleans youtube titles`() {
+        for ((raw, want) in mapOf(
+            "Artist - Song [Official 4K Video]" to "Artist - Song", "Artist - Song (Lyrics)" to "Artist - Song",
+            "Artist - Song (Official Music Video) [HD]" to "Artist - Song", "Artist - Song Official Video" to "Artist - Song",
+            "Artist - Song (feat. Other)" to "Artist - Song (feat. Other)", "Artist - Song | Official Audio" to "Artist - Song",
+            "Artist - Song (2011 Remaster)" to "Artist - Song", "Artist - Song (Live at Home)" to "Artist - Song (Live at Home)",
+            "Video Killed the Radio Star" to "Video Killed the Radio Star", "Lyrics to Go" to "Lyrics to Go",
+        )) assertEquals(want, cleanTitle(raw))
+        assertEquals(SongName("Some Band", "Song"), splitArtistTitle("Song (Official Audio)", "SomeBandVEVO"))
+        assertEquals(SongName("Some Band", "Song"), splitArtistTitle("Song", "Some Band - Topic"))
+        assertEquals(SongName("A", "B"), splitArtistTitle("A – “B” (Visualizer)"))
+    }
+
+    @Test fun `reads video ids`() {
+        for (u in listOf("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=30", "youtu.be/dQw4w9WgXcQ?si=x", "https://music.youtube.com/watch?list=a&v=dQw4w9WgXcQ", "https://m.youtube.com/shorts/dQw4w9WgXcQ", "dQw4w9WgXcQ"))
+            assertEquals("dQw4w9WgXcQ", parseVideoId(u))
+        for (u in listOf("https://evil.com/watch?v=dQw4w9WgXcQ", "hello", "https://youtube.com/@channel", "")) assertNull(parseVideoId(u))
+    }
+
+    @Test fun `ranks the studio version first`() {
+        val live = VideoCandidate("a", "Band - Song (Live)", "Band", 200); val hour = VideoCandidate("b", "Band - Song 1 hour", "x", 3600)
+        val topic = VideoCandidate("c", "Song", "Band - Topic", 201); val video = VideoCandidate("d", "Band - Song (Official Video)", "BandVEVO", 260)
+        assertEquals(listOf("c", "d"), rankCandidates(listOf(live, hour, topic, video), SongName("Band", "Song"), 200.0).take(2).map { it.videoId }.sorted())
+    }
+
+    @Test fun `natural order, shuffle and m3u`() {
+        assertEquals(listOf("1 a", "02 b", "10 c"), listOf("10 c", "02 b", "1 a").sortedWith(NATURAL))
+        val s = shuffleAround((1..20).toList(), 4)
+        assertEquals(5, s[0]); assertEquals((1..20).toSet(), s.toSet()); assertEquals(20, s.size)
+        val t = Track("1", TrackKind.LOCAL, "T", "A", duration = 61.4, fileName = "Dir/01 T.flac")
+        assertEquals("#EXTM3U\n#PLAYLIST:P\n#EXTINF:61,A - T\nDir/01 T.flac\n", toM3u8(Playlist("p", "P", listOf("1", "gone"), 0)) { id -> t.takeIf { id == "1" } })
+        assertEquals("FLAC 24/44.1", quality(t.copy(codec = "FLAC", lossless = true, sampleRate = 44100, bitDepth = 24)))
+        assertEquals("1:00:01", formatTime(3601.2))
+    }
+
+    @Test fun `accent is always readable`() {
+        for (rgb in listOf(0x000000, 0xFFFFFF, 0x0000FF, 0xFF0000, 0x102030, 0x00FF00, 0x7F7F7F)) assertTrue(ArtColor.contrast(ArtColor.clamp(rgb), ArtColor.BASE) >= 7, "%06x".format(rgb))
+        val sleeve = IntArray(1000) { if (it < 80) 0xFFD03010.toInt() else 0xFF101010.toInt() }
+        assertEquals(ArtColor.toHsl(0xD03010)[0], ArtColor.toHsl(ArtColor.extract(sleeve)!!)[0], 3.0)
+        assertNull(ArtColor.extract(IntArray(10)))
+    }
+
+    @Test fun `tombstones and atomic jobs`() {
+        val link = SyncLink("v", "r", "c", "t", "a", "track", addedAt = 1, checkedAt = 1)
+        assertNull(link.applying(Lookup.Failed(0, "offline"), 2).tombstone)
+        assertNull(link.applying(Lookup.Failed(503, "busy"), 2).tombstone)
+        val dead = link.applying(Lookup.Failed(404, "Video removed"), 2)
+        assertEquals("track", dead.matchedTrackId); assertEquals(2, dead.applying(Lookup.Failed(404, "x"), 9).tombstone!!.at)
+        assertNull(dead.applying(Lookup.Found("r", "c"), 3).tombstone)
+        var j = SyncJob("1", "a.flac", 100)
+        val seen = mutableListOf<String>()
+        while (j.stage != JobStage.COMMITTED) { assertEquals("a.flac.part", j.path); seen += j.stage.name; j = j.step(60) }
+        assertEquals(listOf("QUEUED", "WRITING", "WRITING", "VERIFYING"), seen); assertEquals("a.flac", j.path)
+        assertEquals(JobStage.FAILED, SyncJob("1", "a", 1, 1, JobStage.VERIFYING).step(1, corrupt = true).stage)
+    }
+
+    @Test fun `audius keeps only songs anyone may hear`() {
+        val body = """{"data":[{"id":"D7KyD","title":" Song ","duration":180,"is_downloadable":true,"is_download_gated":false,"is_streamable":true,"permalink":"/dj/song","user":{"name":"DJ"},"artwork":{"480x480":"https://x/480.jpg"},"access":{"stream":true,"download":true}},
+          {"id":"b","title":"Paid","is_stream_gated":true},{"id":"c","title":"Gated file","is_downloadable":true,"is_download_gated":true},{"id":"d","title":"Hidden","is_unlisted":true},{"id":"e","title":"No access","access":{"stream":false}}]}"""
+        val t = Audius.parse(body)
+        assertEquals(listOf("Song", "Gated file"), t.map { it.title }); assertEquals(listOf(true, false), t.map { it.downloadable })
+        assertEquals("https://api.audius.co/v1/tracks/D7KyD/stream", t[0].streamUrl); assertTrue(t[0].isFull)
+    }
+
+    @Test fun `service responses`() {
+        val it = ITunes.parse("""{"results":[{"trackId":5,"trackName":"T","artistName":"A","collectionName":"C","trackTimeMillis":200000,"artworkUrl100":"https://is1-ssl.mzstatic.com/image/x/source/100x100bb.jpg","previewUrl":"https://p/a.m4a","releaseDate":"2001-02-03T00:00:00Z"},{"trackId":6,"trackName":"no preview"}]}""")
+        assertEquals("https://is1-ssl.mzstatic.com/image/x/source/600x600bb.jpg", it.single().coverUrl); assertEquals(200.0, it.single().duration)
+        val l = LrcLib.parseSearch("""[{"duration":100,"plainLyrics":"p","syncedLyrics":null},{"duration":240,"syncedLyrics":"[00:01.00]far"},{"duration":201,"syncedLyrics":"[00:01.00]near"}]""", 200.0)
+        assertEquals("near", l!!.lines[0].text)
+        val html = """<script>var ytInitialData = {"a":{"x":"}\"{"},"c":[{"videoRenderer":{"videoId":"aaaaaaaaaaa","title":{"runs":[{"text":"One "},{"text":"Two"}]},"ownerText":{"runs":[{"text":"Chan"}]},"lengthText":{"simpleText":"3:21"}}},
+          {"videoRenderer":{"videoId":"liveliveliv","title":{"simpleText":"Live"}}},{"adSlotRenderer":{"videoRenderer":{"videoId":"adadadadada","title":{"simpleText":"Ad"},"lengthText":{"simpleText":"0:10"}}}},
+          {"lockupViewModel":{"contentId":"bbbbbbbbbbb","contentType":"LOCKUP_CONTENT_TYPE_VIDEO","contentImage":{"thumbnailViewModel":{"overlays":[{"badge":{"text":"1:02:03"}}]}},"metadata":{"lockupMetadataViewModel":{"title":{"content":"New"},"metadata":{"contentMetadataViewModel":{"metadataRows":[{"metadataParts":[{"text":{"content":"Chan2"}}]}]}}}}}}]};</script>"""
+        assertEquals(listOf(VideoCandidate("aaaaaaaaaaa", "One Two", "Chan", 201), VideoCandidate("bbbbbbbbbbb", "New", "Chan2", 3723)), YouTube.parseSearchPage(html))
+        assertEquals(emptyList(), YouTube.parseSearchPage("<html>consent</html>"))
+    }
+}

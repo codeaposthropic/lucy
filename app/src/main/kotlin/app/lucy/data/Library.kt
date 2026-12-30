@@ -1,0 +1,124 @@
+package app.lucy.data
+
+import android.content.Context
+import android.net.Uri
+import app.lucy.core.Playlist
+import app.lucy.core.SyncLink
+import app.lucy.core.Track
+import app.lucy.core.TrackKind
+import app.lucy.core.dsp.DemoSynth
+import app.lucy.core.moved
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.serialization.Serializable
+import java.io.File
+import java.util.UUID
+
+@Serializable
+data class LibraryData(
+    val tracks: List<Track> = emptyList(),
+    val playlists: List<Playlist> = emptyList(),
+    val links: List<SyncLink> = emptyList(),
+    /** Catalogue songs that were played or queued without being saved. */
+    val passing: List<Track> = emptyList(),
+    val demoLikes: Set<String> = emptySet(),
+)
+
+class Library(context: Context, scope: CoroutineScope) {
+    private val files = context.filesDir
+    val covers = File(files, "covers").apply { mkdirs() }
+    val lyrics = File(files, "lyrics").apply { mkdirs() }
+    val offline = File(files, "offline").apply { mkdirs() }
+    private val demos = File(files, "demos").apply { mkdirs() }
+    val store = JsonStore(File(files, "library.json"), LibraryData.serializer(), LibraryData(), scope)
+    private val demoTracks = DemoSynth.tracks()
+
+    // The index is rebuilt only when the data object changes.
+    @Volatile private var indexed: Pair<LibraryData, Map<String, Track>>? = null
+
+    fun demoTracks(data: LibraryData = store.value) = demoTracks.map { it.copy(liked = it.id in data.demoLikes) }
+
+    fun find(id: String): Track? {
+        val data = store.value
+        val cached = indexed
+        val map = if (cached?.first === data) cached.second else {
+            (data.passing + demoTracks(data) + data.tracks).associateBy { it.id }.also { indexed = data to it }
+        }
+        return map[id]
+    }
+
+    fun isSaved(id: String) = store.value.tracks.any { it.id == id }
+
+    fun save(track: Track) = store.update { d ->
+        if (d.tracks.any { it.id == track.id }) d else d.copy(tracks = d.tracks + track.copy(addedAt = System.currentTimeMillis()), passing = d.passing.filter { it.id != track.id })
+    }
+
+    /** Remembers catalogue songs so the queue can show them after a restart. */
+    fun remember(tracks: List<Track>) = store.update { d ->
+        val known = d.tracks.mapTo(HashSet()) { it.id }
+        val fresh = tracks.filter { it.kind == TrackKind.REMOTE && it.id !in known }
+        val ids = fresh.mapTo(HashSet()) { it.id }
+        if (fresh.isEmpty()) d else d.copy(passing = (d.passing.filter { it.id !in ids } + fresh).takeLast(400))
+    }
+
+    fun change(id: String, edit: (Track) -> Track) = store.update { d ->
+        fun List<Track>.edited() = if (none { it.id == id }) this else map { if (it.id == id) edit(it) else it }
+        d.copy(tracks = d.tracks.edited(), passing = d.passing.edited())
+    }
+
+    fun toggleLike(track: Track) {
+        if (track.kind == TrackKind.DEMO) return store.update { it.copy(demoLikes = if (track.id in it.demoLikes) it.demoLikes - track.id else it.demoLikes + track.id) }
+        if (!isSaved(track.id)) save(track.copy(liked = true)) else change(track.id) { it.copy(liked = !it.liked) }
+    }
+
+    /** Forgets a track. Music files on the phone are never touched; only Lucy's own offline copies are. */
+    fun remove(track: Track) {
+        store.update { d ->
+            d.copy(
+                tracks = d.tracks.filter { it.id != track.id },
+                playlists = d.playlists.map { it.copy(trackIds = it.trackIds - track.id) },
+            )
+        }
+        File(lyrics, "${track.id}.lrc").delete()
+        File(offline, "${track.id}.mp3").delete()
+        track.coverFile?.let { c -> if (store.value.tracks.none { it.coverFile == c }) File(covers, c).delete() }
+    }
+
+    fun createPlaylist(name: String, ids: List<String> = emptyList()): Playlist {
+        val p = Playlist(UUID.randomUUID().toString(), name.trim().ifEmpty { "Playlist" }, ids, System.currentTimeMillis())
+        store.update { it.copy(playlists = it.playlists + p) }
+        return p
+    }
+    private fun playlist(id: String, edit: (Playlist) -> Playlist) = store.update { d -> d.copy(playlists = d.playlists.map { if (it.id == id) edit(it) else it }) }
+    fun rename(id: String, name: String) { if (name.isNotBlank()) playlist(id) { it.copy(name = name.trim()) } }
+    fun deletePlaylist(id: String) = store.update { d -> d.copy(playlists = d.playlists.filter { it.id != id }) }
+    fun addTo(id: String, tracks: List<Track>) {
+        tracks.filter { it.kind == TrackKind.REMOTE }.forEach(::save)
+        playlist(id) { p -> p.copy(trackIds = p.trackIds + tracks.map { it.id }.filter { it !in p.trackIds }) }
+    }
+    fun removeFrom(id: String, trackId: String) = playlist(id) { it.copy(trackIds = it.trackIds - trackId) }
+    fun reorder(id: String, from: Int, to: Int) = playlist(id) { it.copy(trackIds = it.trackIds.moved(from, to)) }
+
+    /** What Lucy's own engine should open for a track: the file, the stream, or the 30 second clip. */
+    fun source(track: Track, clip: Boolean): Uri? = when {
+        clip -> track.previewUrl?.let(Uri::parse)
+        track.kind == TrackKind.DEMO -> Uri.fromFile(demoFile(track.id))
+        track.uri != null -> Uri.parse(track.uri)
+        track.streamUrl != null -> Uri.parse(track.streamUrl)
+        else -> track.previewUrl?.let(Uri::parse)
+    }
+
+    fun demoFile(id: String) = File(demos, "$id.wav")
+
+    /** Renders a demo song the first time it is needed. Call off the main thread. */
+    @Synchronized fun ensureDemo(id: String) {
+        val target = demoFile(id)
+        if (target.length() > 44) return
+        val part = File(demos, "$id.part")
+        part.outputStream().buffered().use { DemoSynth.writeWav(DemoSynth.render(id), it) }
+        check(part.renameTo(target)) { "Could not store the demo song" }
+    }
+
+    /** Anything Coil can load, or null for the drawn fallback. */
+    fun artwork(track: Track): Any? = track.coverFile?.let { File(covers, it) }?.takeIf { it.exists() } ?: track.coverUrl
+    fun artworkUri(track: Track): Uri? = when (val a = artwork(track)) { is File -> Uri.fromFile(a); is String -> Uri.parse(a); else -> null }
+}

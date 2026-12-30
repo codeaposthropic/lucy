@@ -1,1 +1,48 @@
-# lucy
+# Lucy
+
+A free music player for Android. No ads, no accounts, no tracking.
+
+- Plays FLAC, ALAC, WAV, AIFF, MP3, AAC, OGG and Opus from the phone, offline
+- 10-band EQ with bass and air shelves, true-peak limiter, ReplayGain, crossfade and gapless albums
+- Synced lyrics from `.lrc` files or LRCLIB, kept on the phone after the first time
+- Discover: full songs from Audius that play in the background and can be downloaded when the artist allows it
+- YouTube songs in the official player with synced lyrics. Its rules apply: the video stays visible, playback pauses with the screen off, and the sound does not go through the EQ
+
+## Install
+
+Download `lucy.apk` from the newest release on the phone, open it, and allow installs from the browser when Android asks. Android 8 or newer.
+
+## Build
+
+JDK 17 or newer and the Android SDK are needed.
+
+```sh
+./gradlew :app:assembleRelease
+```
+
+The APK lands in `app/build/outputs/apk/release/`. To sign with your own key, create `signing.properties` (never commit it):
+
+```
+storeFile=lucy.keystore
+storePassword=...
+keyAlias=lucy
+keyPassword=...
+```
+
+On GitHub, the same key can be supplied through the repository secrets `LUCY_KEYSTORE_BASE64` and `LUCY_KEYSTORE_PASSWORD`. Without them each build gets a throwaway key, and Android will ask you to uninstall the old build first.
+
+## Test
+
+```sh
+sh scripts/make-fixtures.sh /tmp/fixtures   # needs ffmpeg
+./gradlew :core:test -Dfixtures=/tmp/fixtures
+```
+
+## Layout
+
+- `core`: plain Kotlin with no Android in it: EQ, limiter, loudness, ALAC decoder, tag reader, lyrics, title matching
+- `app`: playback (Media3), storage and the screens (Compose)
+
+## Licences of included work
+
+Media3, AndroidX, Kotlin and Coil: Apache 2.0. Fonts (Plus Jakarta Sans, DM Sans, JetBrains Mono): SIL OFL 1.1. Icons: Lucide, ISC. Full texts are in `licenses/`.

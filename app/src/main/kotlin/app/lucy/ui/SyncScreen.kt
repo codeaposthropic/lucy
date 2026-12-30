@@ -1,0 +1,169 @@
+package app.lucy.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import app.lucy.R
+import app.lucy.core.JobStage
+import app.lucy.core.Lookup
+import app.lucy.core.SongName
+import app.lucy.core.SyncJob
+import app.lucy.core.SyncLink
+import app.lucy.core.Track
+import app.lucy.core.TrackKind
+import app.lucy.core.applying
+import app.lucy.core.matchTrack
+import app.lucy.core.parseVideoId
+import app.lucy.core.splitArtistTitle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+fun SyncScreen(padding: PaddingValues) {
+    val model = LocalModel.current
+    val scope = rememberCoroutineScope()
+    val data by model.library.store.state.collectAsState()
+    var input by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf<String?>(null) }
+
+    fun add(text: String) {
+        val ids = text.split(Regex("\\s+")).mapNotNull(::parseVideoId).distinct()
+        if (ids.isEmpty()) { note = "That isn't a YouTube video link."; return }
+        busy = true
+        note = null
+        scope.launch {
+            var failed = 0
+            for (id in ids) {
+                if (model.library.store.value.links.any { it.videoId == id }) { note = "Already on the list."; continue }
+                when (val r = model.app.catalog.lookup(id)) {
+                    is Lookup.Failed -> { failed++; note = r.reason }
+                    is Lookup.Found -> {
+                        val name = splitArtistTitle(r.title, r.channel)
+                        val match = matchTrack(name, model.library.store.value.tracks)
+                        val cover = runCatching { model.app.catalog.search("${name.artist} ${name.title}", 5).firstOrNull()?.coverUrl }.getOrNull()
+                        val t = System.currentTimeMillis()
+                        model.library.store.update { d -> d.copy(links = listOf(SyncLink(id, r.title, r.channel, name.title, name.artist, match?.id, cover, t, t)) + d.links) }
+                    }
+                }
+            }
+            if (failed < ids.size) input = ""
+            busy = false
+        }
+    }
+
+    fun recheck() {
+        busy = true
+        scope.launch {
+            for (l in model.library.store.value.links) {
+                val r = model.app.catalog.lookup(l.videoId)
+                val name = SongName(l.artist, l.title)
+                model.library.store.update { d ->
+                    d.copy(links = d.links.map { if (it.videoId == l.videoId) it.applying(r, System.currentTimeMillis()).copy(matchedTrackId = it.matchedTrackId?.takeIf { id -> d.tracks.any { t -> t.id == id } } ?: matchTrack(name, d.tracks)?.id) else it })
+                }
+            }
+            busy = false
+        }
+    }
+
+    LaunchedEffect(model.sharedLink) { model.sharedLink?.let { input = it; add(it); model.sharedLink = null } }
+
+    LazyColumn(contentPadding = padding, modifier = Modifier.fillMaxSize()) {
+        item {
+            Label("Sync", Type.hero, modifier = Modifier.padding(start = 20.dp, top = 14.dp))
+            Label("Paste YouTube links, or share one to Lucy. She cleans the title, finds the song in your library and remembers it even if the video disappears.", Type.body, Ink.soft, Modifier.padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 14.dp), lines = 5)
+            Field(input, "Paste one or more links", Modifier.padding(horizontal = 20.dp), R.drawable.ic_link, lines = 4) { input = it }
+            Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MainButton(if (busy) "Working…" else "Add links", R.drawable.ic_plus, enabled = !busy && input.isNotBlank()) { add(input) }
+                if (data.links.isNotEmpty()) QuietButton("Check all", R.drawable.ic_refresh_cw) { if (!busy) recheck() }
+            }
+            note?.let { Label(it, Type.small, accent, Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp), lines = 3) }
+        }
+        if (data.links.isNotEmpty()) item { SectionTitle("Linked songs") }
+        items(data.links, key = { it.videoId }) { LinkRow(it, data.tracks) }
+        item { TransferDemo(data.links) }
+        item { KeyField() }
+    }
+}
+
+@Composable
+private fun LinkRow(link: SyncLink, tracks: List<Track>) {
+    val model = LocalModel.current
+    val match = tracks.firstOrNull { it.id == link.matchedTrackId }
+    val shown = match ?: Track("yt${link.videoId}", TrackKind.REMOTE, link.title, link.artist, coverUrl = link.coverUrl)
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Play") { if (match != null) model.play(match) else if (link.tombstone == null) model.playVideo(shown) else model.app.message("The video is gone and no file matches yet.") }.padding(start = 20.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Cover(shown, Modifier.size(50.dp), 7.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Label(link.title, Type.row)
+            Label(link.artist, Type.small, Ink.soft)
+            Label(
+                (if (match != null) "Matches ${match.fileName ?: match.title}" else "No file yet, plays on YouTube") + (link.tombstone?.let { ". ${it.reason}, entry kept" } ?: ""),
+                Type.small, if (link.tombstone != null) accent else Ink.faint, lines = 2,
+            )
+        }
+        if (match != null && link.coverUrl != null && match.coverUrl != link.coverUrl && match.coverFile == null)
+            IconAction(R.drawable.ic_image, "Use the official cover for ${match.title}", Ink.soft, 19.dp) { model.library.change(match.id) { it.copy(coverUrl = link.coverUrl) } }
+        IconAction(R.drawable.ic_trash_2, "Remove link", Ink.faint, 18.dp) { model.library.store.update { d -> d.copy(links = d.links.filter { it.videoId != link.videoId }) } }
+    }
+}
+
+/** The .part safety steps, shown with made-up bytes. No YouTube audio is ever downloaded. */
+@Composable
+private fun TransferDemo(links: List<SyncLink>) {
+    var jobs by remember { mutableStateOf<List<SyncJob>>(emptyList()) }
+    val active = jobs.any { it.stage != JobStage.COMMITTED && it.stage != JobStage.FAILED }
+    LaunchedEffect(active) {
+        while (jobs.any { it.stage != JobStage.COMMITTED && it.stage != JobStage.FAILED }) {
+            delay(130)
+            // One file at a time, like a real queue. The last one is damaged on purpose.
+            val i = jobs.indexOfFirst { it.stage != JobStage.COMMITTED && it.stage != JobStage.FAILED }
+            jobs = jobs.mapIndexed { k, j -> if (k == i) j.step(700_000, corrupt = k == jobs.lastIndex && jobs.size > 1) else j }
+        }
+    }
+    SectionTitle("Safe file queue", note = "A simulation of how files are written: a .part name first, the real name only after a size check. It moves no audio.")
+    Column(Modifier.padding(horizontal = 20.dp)) {
+        for (j in jobs) Column(Modifier.padding(vertical = 7.dp)) {
+            Row { Label(j.path, Type.mono, if (j.stage == JobStage.FAILED) accent else Ink.text, Modifier.weight(1f)); Label(when (j.stage) { JobStage.QUEUED -> "Waiting"; JobStage.WRITING -> "Writing"; JobStage.VERIFYING -> "Checking"; JobStage.COMMITTED -> "Done"; JobStage.FAILED -> "Check failed, discarded" }, Type.small, Ink.faint) }
+            Box(Modifier.padding(top = 5.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Ink.line)) { Box(Modifier.fillMaxWidth(j.written.toFloat() / j.size).height(3.dp).background(accent)) }
+        }
+        QuietButton(if (jobs.isEmpty()) "Run the simulation" else "Run it again", R.drawable.ic_hard_drive_download, Modifier.padding(top = 6.dp)) {
+            if (!active) jobs = links.filter { it.tombstone == null }.take(3).map { "${it.artist} - ${it.title}.flac" }.ifEmpty { listOf("Low Tide.flac", "Glass Relay.flac", "Night Bus Home.flac") }.mapIndexed { i, n -> SyncJob("$i", n, 9_000_000L + i * 2_400_000) }
+        }
+    }
+}
+
+@Composable
+private fun KeyField() {
+    val model = LocalModel.current
+    val s by model.settings.collectAsState()
+    SectionTitle("YouTube search", note = "Works without a key by reading YouTube's search page. Your own YouTube Data API key is more dependable. It stays on this phone.")
+    Field(s.youtubeKey, "API key (optional)", Modifier.padding(horizontal = 20.dp), action = androidx.compose.ui.text.input.ImeAction.Done) { v -> model.app.settings.update { it.copy(youtubeKey = v.trim()) } }
+}
