@@ -18,8 +18,8 @@ android {
         applicationId = "app.lucy"
         minSdk = 26
         targetSdk = 36
-        versionCode = System.getenv("LUCY_BUILD")?.toIntOrNull() ?: 5
-        versionName = "1.3"
+        versionCode = System.getenv("LUCY_BUILD")?.toIntOrNull() ?: 6
+        versionName = "1.4"
     }
     signingConfigs {
         if (signing != null) create("own") {

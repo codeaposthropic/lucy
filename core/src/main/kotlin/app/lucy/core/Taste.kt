@@ -37,6 +37,6 @@ fun blend(lists: List<List<Track>>, known: List<Track>, limit: Int = 30, perArti
 
 /** Likes and dislikes brought over from Spotify's data download. */
 @Serializable
-data class SpotifyTaste(val liked: List<Track> = emptyList(), val bannedTracks: List<Track> = emptyList(), val bannedArtists: List<String> = emptyList()) {
+data class SpotifyTaste(val liked: List<Track> = emptyList(), val bannedTracks: List<Track> = emptyList(), val bannedArtists: List<String> = emptyList(), val addedAt: Long = 0) {
     val isEmpty get() = liked.isEmpty() && bannedTracks.isEmpty() && bannedArtists.isEmpty()
 }

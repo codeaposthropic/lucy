@@ -98,7 +98,9 @@ fun SyncScreen(padding: PaddingValues) {
     LazyColumn(contentPadding = padding, modifier = Modifier.fillMaxSize()) {
         item {
             Label("Sync", Type.hero, modifier = Modifier.padding(start = 20.dp, top = 14.dp))
-            Label("Paste YouTube links, or share one to Lucy. She cleans the title, finds the song in your library and remembers it even if the video disappears.", Type.body, Ink.soft, Modifier.padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 14.dp), lines = 5)
+            Connections()
+            SectionTitle("YouTube links")
+            Label("Paste YouTube links, or share one to Lucy. She cleans the title, finds the song in your library and remembers it even if the video disappears.", Type.body, Ink.soft, Modifier.padding(horizontal = 20.dp).padding(bottom = 14.dp), lines = 5)
             Field(input, "Paste one or more links", Modifier.padding(horizontal = 20.dp), R.drawable.ic_link, lines = 4) { input = it }
             Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MainButton(if (busy) "Working…" else "Add links", R.drawable.ic_plus, enabled = !busy && input.isNotBlank()) { add(input) }
