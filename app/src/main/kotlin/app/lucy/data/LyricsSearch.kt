@@ -12,6 +12,8 @@ import app.lucy.core.findSong
 import app.lucy.core.isUrdu
 import app.lucy.core.net.LrcLib
 import app.lucy.core.net.YouTubeMusic
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
 import kotlin.math.abs
@@ -33,6 +35,7 @@ class LyricsSearch(
     private val visitorFile: File? = null,
 ) {
     @Volatile private var visitor: String? = visitorFile?.takeIf { it.exists() }?.readText()?.ifBlank { null }
+    private val hunt = Mutex()
     private var hunts = 0
     private var bare = 0
 
@@ -88,10 +91,14 @@ class LyricsSearch(
             return first
         }
         // Only some visitors, about one in twelve, are given the times of music videos. Try a few, and stay the one that gets them.
-        if (hunts++ >= MAX_HUNTS) return first
-        repeat(TRIES) {
-            val body = ask(null)
-            read(body)?.takeIf { it.synced }?.let { found -> remember(YouTubeMusic.parseVisitor(body)); return found }
+        // Songs are looked up a few at once, but one hunt serves them all.
+        hunt.withLock {
+            if (visitor != null) return read(ask(visitor)) ?: first
+            if (hunts++ >= MAX_HUNTS) return first
+            repeat(TRIES) {
+                val body = ask(null)
+                read(body)?.takeIf { it.synced }?.let { found -> remember(YouTubeMusic.parseVisitor(body)); return found }
+            }
         }
         return first
     }

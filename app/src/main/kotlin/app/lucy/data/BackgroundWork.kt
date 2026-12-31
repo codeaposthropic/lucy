@@ -45,11 +45,11 @@ class BackgroundWork(private val context: Context, library: Library, settings: J
         // A running job ends by itself. Cancelling or replacing it here would cut off its last save.
         if (!need.work) { if (!FinderJob.running) jobs.cancel(ID); return }
         @Suppress("DEPRECATION") // The replacement needs API 28 and says the same.
-        if (jobs.getPendingJob(ID)?.networkType == type) return
+        if (jobs.getPendingJob(ID)?.let { it.networkType == type && it.backoffPolicy == JobInfo.BACKOFF_POLICY_LINEAR } == true || FinderJob.running && jobs.getPendingJob(ID)?.networkType == type) return
         jobs.schedule(
             JobInfo.Builder(ID, ComponentName(context, FinderJob::class.java))
                 .setRequiredNetworkType(type)
-                .setBackoffCriteria(BACKOFF_MS, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
+                .setBackoffCriteria(BACKOFF_MS, JobInfo.BACKOFF_POLICY_LINEAR)
                 .setPersisted(true)
                 .build(),
         )

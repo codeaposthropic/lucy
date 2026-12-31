@@ -132,4 +132,15 @@ class LyricsSearchTest {
         assertEquals("तेरे प्यार में हम", LyricsRepo(folder, lrclib, retimed::add).find(file)!!.lines[0].text)
         assertTrue(retimed.isEmpty())
     }
+
+    @Test fun `half an answer is asked about again`() = runBlocking {
+        val folder = Files.createTempDirectory("lyrics").toFile()
+        var down = true
+        val repo = LyricsRepo(folder, search(lyrics = bare) { if (down) throw IOException("down") else """{"duration":178,"syncedLyrics":"[00:01.00]From LRCLIB"}""" })
+        assertEquals(false, repo.look(file).complete)
+        down = false
+        val r = repo.look(file)
+        assertTrue(r.complete); assertEquals("From LRCLIB", r.lyrics!!.lines[0].text)
+        assertEquals("From LRCLIB", repo.find(file)!!.lines[0].text)
+    }
 }
