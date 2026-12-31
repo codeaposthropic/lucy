@@ -109,7 +109,7 @@ fun currentLine(offset: Int = 0): String {
     val settings by model.settings.collectAsState()
     val state by model.lyrics.collectAsState()
     val lyrics = (state as? LyricState.Ready)?.lyrics?.takeIf { it.synced } ?: return ""
-    if (now.clip && now.track?.id !in settings.clipStarts) return ""
+    if (model.needsTap(now, lyrics, settings)) return ""
     val position = rememberPosition()
     val index by remember(lyrics, settings, now.mediaId) { derivedStateOf { activeLine(lyrics.lines, model.lyricTime(position.value)) } }
     return lyrics.lines.getOrNull(index + offset)?.text.orEmpty()
@@ -276,32 +276,33 @@ private fun LyricsPanel(track: Track, now: Now) {
             when (val s = state) {
                 is LyricState.Ready -> LyricLines(s.lyrics, now)
                 LyricState.Loading, LyricState.Idle -> Label("Looking for lyrics", Type.body, Ink.faint, Modifier.align(Alignment.Center))
-                LyricState.None -> Empty("No lyrics found", "LRCLIB has none for this song. Put a .lrc file with the same name next to the music file and import the folder again.", R.drawable.ic_mic_vocal)
-                LyricState.Offline -> Empty("Lyrics need a connection once", "After that they stay on this phone.", R.drawable.ic_wifi_off) { QuietButton("Try again", R.drawable.ic_refresh_cw) { model.loadLyrics(track) } }
+                LyricState.None -> Empty("No lyrics found", "YouTube Music and LRCLIB have none for this song. Put a .lrc file with the same name next to the music file and import the folder again.", R.drawable.ic_mic_vocal)
+                LyricState.Offline -> Empty("Couldn't look up the lyrics", "Check the connection. Once Lucy has them, they stay on this phone.", R.drawable.ic_wifi_off) { QuietButton("Try again", R.drawable.ic_refresh_cw) { model.loadLyrics(track) } }
             }
         }
         val lyrics = (state as? LyricState.Ready)?.lyrics
-        if (lyrics?.synced == true) SyncBar(track, now)
+        if (lyrics?.synced == true) SyncBar(track, now, lyrics)
     }
 }
 
 @Composable
-private fun SyncBar(track: Track, now: Now) {
+private fun SyncBar(track: Track, now: Now, lyrics: Lyrics) {
     val model = LocalModel.current
     val settings by model.settings.collectAsState()
     val nudge = settings.nudges[track.id] ?: 0
+    val tap = !now.clip && model.needsTap(now, lyrics, settings)
     Row(Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Label(
             when {
                 now.clip && track.id !in settings.clipStarts -> "30s clip. Tap the line you hear."
                 now.clip -> "30s clip, aligned"
-                nudge == 0 -> "Lyric timing"
-                nudge > 0 -> "Lyrics $nudge ms sooner"
-                else -> "Lyrics ${-nudge} ms later"
+                tap -> "Your file and these lyrics differ in length. Tap the line you hear."
+                nudge == 0 -> "Out of step? Hold the line you hear."
+                else -> "Lyrics ${shift(abs(nudge))} ${if (nudge > 0) "sooner" else "later"}"
             },
             Type.small, Ink.faint, Modifier.weight(1f), lines = 2,
         )
-        for ((label, by) in listOf("-250" to -250, "0" to null, "+250" to 250)) {
+        if (!tap) for ((label, by) in listOf("-250" to -250, "0" to null, "+250" to 250)) {
             Box(Modifier.padding(start = 6.dp).height(40.dp).widthIn(min = 46.dp).clip(RoundedCornerShape(9.dp)).background(Ink.raised).clickable(role = Role.Button, onClickLabel = if (by == null) "Reset lyric timing" else "$label milliseconds") { model.nudge(track, by) }.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
                 Label(label, Type.mono, Ink.text)
             }
@@ -309,13 +310,15 @@ private fun SyncBar(track: Track, now: Now) {
     }
 }
 
+private fun shift(ms: Int) = if (ms < 1000) "$ms ms" else "%.1f s".format(java.util.Locale.ROOT, ms / 1000f)
+
 @Composable
 private fun LyricLines(lyrics: Lyrics, now: Now) {
     val model = LocalModel.current
     val settings by model.settings.collectAsState()
     val list = rememberLazyListState()
     val position = rememberPosition()
-    val aligned = !now.clip || now.track?.id in settings.clipStarts
+    val aligned = !model.needsTap(now, lyrics, settings)
     val active by remember(lyrics, settings, now.mediaId) { derivedStateOf { if (lyrics.synced && aligned) activeLine(lyrics.lines, model.lyricTime(position.value)) else -1 } }
     var touched by remember { mutableLongStateOf(0L) }
     LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) touched = System.currentTimeMillis() } }
@@ -336,7 +339,7 @@ private fun LyricLines(lyrics: Lyrics, now: Now) {
             androidx.compose.material3.Text(
                 line.text.ifEmpty { if (lyrics.synced) "♪" else "" }, color = color, style = if (lyrics.synced) Type.lyric else Type.row, overflow = TextOverflow.Visible,
                 modifier = Modifier.fillMaxWidth()
-                    .then(if (lyrics.synced) Modifier.quietClick(if (now.clip) "Match this line to the clip" else "Play from here") { touched = 0; model.tapLine(line.time) } else Modifier)
+                    .then(if (lyrics.synced) Modifier.quietClick(if (now.clip || !aligned) "Match this line to the song" else "Play from here", "Match this line to the song", { touched = 0; model.lineUp(line.time) }) { touched = 0; model.tapLine(line.time) } else Modifier)
                     .graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
                     .padding(horizontal = 26.dp, vertical = if (lyrics.synced) 9.dp else 3.dp),
             )

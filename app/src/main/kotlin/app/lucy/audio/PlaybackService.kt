@@ -18,6 +18,7 @@ import app.lucy.LucyApp
 import app.lucy.MainActivity
 import app.lucy.R
 import app.lucy.core.Lyrics
+import app.lucy.core.needsLiningUp
 import app.lucy.core.activeLine
 import app.lucy.core.dsp.volumeToGain
 import app.lucy.core.sameAlbum
@@ -42,6 +43,7 @@ class PlaybackService : MediaSessionService() {
     private var ticker: Job? = null
     private var lyrics: Lyrics? = null
     private var lyricsFor: String? = null
+    private var lyricsNeedTap = false
     private var shownLine: Int = NONE
     private var pausedForCall = false
     private var sleepFade = 1f
@@ -189,7 +191,10 @@ class PlaybackService : MediaSessionService() {
         val track = app.library.find(mediaId.removePrefix(AudioBus.CLIP)) ?: return
         scope.launch {
             val found = runCatching { app.lyrics.find(track) }.getOrNull()
-            if (lyricsFor == mediaId) lyrics = found?.takeIf { it.synced }
+            if (lyricsFor == mediaId) {
+                lyrics = found?.takeIf { it.synced }
+                lyricsNeedTap = found?.needsLiningUp(track.duration) == true
+            }
         }
     }
 
@@ -198,6 +203,8 @@ class PlaybackService : MediaSessionService() {
         val lines = lyrics?.lines ?: return
         if (!s.lockScreenLyrics || lyricsFor != p.currentMediaItem?.mediaId) return
         val clip = lyricsFor!!.startsWith(AudioBus.CLIP)
+        // Without knowing which line is being sung, the title stays the title.
+        if (!clip && lyricsNeedTap && lyricsFor!! !in s.nudges) return showLine(NONE)
         if (clip && lyricsFor!!.removePrefix(AudioBus.CLIP) !in s.clipStarts) return
         showLine(activeLine(lines, app.timing(lyricsFor!!).lyricTime(p.currentPosition / 1000.0)))
     }

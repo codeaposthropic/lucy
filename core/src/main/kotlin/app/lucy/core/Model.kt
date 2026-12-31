@@ -60,6 +60,8 @@ data class Track(
     /** Waveform overview: two hex digits per bucket. */
     val peaks: String? = null,
     val hasLyrics: Boolean = false,
+    /** Which generation of the lyrics search has dealt with this song; see LyricsFinder. */
+    val lyricSearch: Int = 0,
 )
 
 @Serializable

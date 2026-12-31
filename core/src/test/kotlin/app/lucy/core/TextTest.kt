@@ -176,4 +176,42 @@ class TextTest {
         assertNull(rightNames(file("Banjaara Mai Tera", "Unknown artist", 178.0), mai))
         assertNull(rightNames(file("Baby", "Baby", 178.0), song("Baby", "Baby")))
     }
+
+    @Test fun `reads timed lyrics from youtube music`() {
+        fun line(text: String, from: Int, to: Int) = """{"lyricLine":"$text","cueRange":{"startTimeMilliseconds":"$from","endTimeMilliseconds":"$to"}}"""
+        fun page(vararg lines: String) = """{"contents":{"x":[{"timedLyricsData":[${lines.joinToString(",")}]}]}}"""
+        val l = YouTubeMusic.parseLyrics(page(line("♪", 0, 1500), line("One", 1500, 4000), line("Two", 4000, 6000), line("Three", 20000, 22000)), 23.0)!!
+        assertTrue(l.synced); assertEquals(23.0, l.duration)
+        assertEquals(listOf(0.0 to "", 1.5 to "One", 4.0 to "Two", 6.0 to "", 20.0 to "Three"), l.lines.map { it.time to it.text })
+        // Words without times, in either shape, are never passed off as synced.
+        val bare = YouTubeMusic.parseLyrics(page("""{"lyricLine":"One"}""", """{"lyricLine":"Two"}"""), 23.0)!!
+        assertEquals(false, bare.synced); assertEquals(listOf("One", "Two"), bare.lines.map { it.text })
+        assertEquals(false, YouTubeMusic.parseLyrics("""{"a":{"musicDescriptionShelfRenderer":{"description":{"runs":[{"text":"One\nTwo"}]}}}}""", 23.0)!!.synced)
+        assertNull(YouTubeMusic.parseLyrics("""{"contents":{"messageRenderer":{}}}""", 23.0))
+        assertEquals("MPLYt_1", YouTubeMusic.parseLyricsPage("""{"tabs":[{"browseEndpoint":{"browseId":"MPTR"}},{"endpoint":{"browseEndpoint":{"browseId":"MPLYt_1"}}}]}""")); assertNull(YouTubeMusic.parseLyricsPage("{}"))
+    }
+
+    @Test fun `saved lyrics keep their origin and length`() {
+        val l = Lyrics(true, listOf(LyricLine(1.5, "One"), LyricLine(61.25, "")), "YouTube Music", 200.0)
+        assertEquals(l, parseSavedLrc(l.toLrc()))
+        val words = l.copy(synced = false, lines = listOf(LyricLine(0.0, "One"), LyricLine(0.0, "Two")))
+        assertEquals(words, parseSavedLrc(words.toLrc()))
+        assertEquals(SAVED, parseSavedLrc("[00:01.00]x")!!.source)
+    }
+
+    @Test fun `lines lyrics up with a file of another length`() {
+        val l = Lyrics(true, listOf(LyricLine(30.0, "One")), "x", 200.0)
+        assertTrue(l.needsLiningUp(230.0)); assertEquals(false, l.needsLiningUp(203.0)); assertEquals(false, l.copy(duration = null).needsLiningUp(230.0)); assertEquals(false, l.needsLiningUp(0.0))
+        // A 25 second intro, heard through headphones that lag.
+        val t = LyricTiming(latencyMs = 200); val nudged = t.copy(nudgeMs = t.nudgeFor(30.0, 55.0))
+        assertEquals(0, activeLine(l.lines, nudged.lyricTime(55.0))); assertEquals(-1, activeLine(l.lines, nudged.lyricTime(54.9)))
+        assertEquals(55.0, nudged.seekFor(30.0), 0.02)
+    }
+
+    @Test fun `prefers the cut of a song that is as long as the file`() {
+        fun v(id: String, title: String, artist: String, d: Int) = VideoCandidate(id, title, artist, d)
+        val song = v("album", "Song", "Band & Guest", 420)
+        val found = listOf(song, v("film", "Song (From \"Film\")", "Guest", 326), v("other", "Song", "Else", 327), v("live", "Song (Live)", "Band", 327), v("tune", "Tune", "Band", 327))
+        assertEquals(listOf("film", "album"), cutsOf(song, found, 327.0).map { it.videoId })
+    }
 }
