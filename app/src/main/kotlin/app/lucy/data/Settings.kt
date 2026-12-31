@@ -33,6 +33,8 @@ data class Settings(
     val onlyDownloads: Boolean = false,
     /** Fetch lyrics ahead of time for the songs on this phone. */
     val autoLyrics: Boolean = true,
+    /** Take a song out when it is in the library twice. */
+    val autoDuplicates: Boolean = true,
     /** Per track lyric nudge in milliseconds. */
     val nudges: Map<String, Int> = emptyMap(),
     /** Per clip: where in the song it starts, learned from tapping a line. */

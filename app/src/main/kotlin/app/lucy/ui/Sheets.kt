@@ -69,6 +69,7 @@ fun Sheets() {
                 Sheet.Devices -> Devices()
                 Sheet.Sleep -> Sleep()
                 Sheet.AddMusic -> Column(Modifier.padding(horizontal = 20.dp)) { Label("Add music", Type.title, modifier = Modifier.padding(bottom = 14.dp)); AddMusicButtons() }
+                Sheet.Removed -> RemovedSongs()
                 Sheet.LockScreen -> {}
             }
         }

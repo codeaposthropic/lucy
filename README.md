@@ -4,6 +4,7 @@ A free music player for Android. No ads, no tracking, and no account needed. Con
 
 - Plays FLAC, ALAC, WAV, AIFF, MP3, AAC, OGG and Opus from the phone, offline
 - Letters down the side of the song list: slide along them to jump, with Hindi and other scripts after Z
+- Songs that are in the library twice, with the same title, artist and sound, are removed by themselves. The better file stays, and the other goes to the phone's trash
 - 10-band EQ with bass and air shelves, true-peak limiter, ReplayGain, crossfade and gapless albums
 - Synced lyrics from `.lrc` files, YouTube Music or LRCLIB, fetched ahead of time for the songs on the phone so they work offline. Hold a line to line it up with what you hear
 - Discover: full songs from Audius that play in the background and can be downloaded when the artist allows it

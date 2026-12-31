@@ -66,6 +66,7 @@ import app.lucy.ui.PlayerScreen
 import app.lucy.ui.Sheets
 import app.lucy.ui.SyncScreen
 import app.lucy.ui.Tab
+import app.lucy.ui.TrashHost
 import app.lucy.ui.Type
 import app.lucy.ui.accent
 import kotlinx.coroutines.delay
@@ -110,6 +111,7 @@ fun LucyRoot(model: LucyModel) {
     }
     CompositionLocalProvider(LocalModel provides model) {
         GoogleSignInHost()
+        TrashHost()
         LucyTheme(rgb) {
             BoxWithConstraints(Modifier.fillMaxSize().background(Ink.base)) { if (maxWidth >= 840.dp) Wide(model) else Phone(model) }
         }
