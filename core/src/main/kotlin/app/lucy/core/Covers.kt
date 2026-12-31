@@ -109,11 +109,14 @@ fun pickByName(found: List<VideoCandidate>, track: Track): VideoCandidate? {
         // Without a separator after it, one word is not surely the title.
         if (title.isEmpty() || !whole && (size < 2 || parts.none { it.startsWith("$title ") }) || hasSurprise(c.title, text)) return@mapNotNull null
         val off = if (track.duration > 0 && c.duration > 0) abs(c.duration - track.duration) else 999.0
+        val album = normalise(c.album.replace(BRACKETED, " "))
         // Film songs exist in many lengths, all with the same cover. The less the name says, the more the length counts.
         val limit = when {
             artists.size >= 2 || artists.size == 1 && size >= 3 -> 1000.0
             artists.size == 1 -> if (whole) 200.0 else 45.0
-            whole && size >= 2 -> 4.0
+            // Film songs are often named after the film and its actors, without a word about the singer.
+            size >= 2 && album.length >= 5 && album != title && named(album) -> 120.0
+            size >= 2 -> if (whole) 4.0 else 2.5
             else -> return@mapNotNull null
         }
         if (off <= limit) Match(c, artists.size, off) else null
@@ -129,9 +132,8 @@ fun pickUpload(found: List<VideoCandidate>, track: Track): VideoCandidate? {
 }
 
 /** Asks YouTube Music for a file's song: first by its tags, then by what its name seems to say. */
-suspend fun findSong(track: Track, search: suspend (SongName) -> List<VideoCandidate>): VideoCandidate? {
+suspend fun findSong(track: Track, seen: MutableMap<String, VideoCandidate> = LinkedHashMap(), search: suspend (SongName) -> List<VideoCandidate>): VideoCandidate? {
     val name = coverName(track)
-    val seen = LinkedHashMap<String, VideoCandidate>()
     suspend fun ask(want: SongName) = search(want).onEach { seen.putIfAbsent(it.videoId, it) }
     if (name != null) {
         val found = ask(name)
@@ -163,17 +165,36 @@ fun cutsOf(song: VideoCandidate, found: Collection<VideoCandidate>, duration: Do
 fun rightNames(track: Track, song: VideoCandidate): SongName? {
     val title = normalise(song.title.replace(BRACKETED, " ")).ifEmpty { normalise(song.title) }
     val credits = song.channel.split(ARTIST_BREAK).map(::normalise).filter { it.isNotEmpty() }
-    // "Song (Live)" is not to lose the part that sets it apart.
-    if (title.isEmpty() || credits.isEmpty() || title in credits || hasSurprise(track.title, song.title)) return null
+    if (title.isEmpty() || credits.isEmpty() || title in credits) return null
     val field = " ${fold(track.artist)} "
     // Files often name one of several artists, or a group in a slightly longer form. That is right enough.
-    val artist = if (credits.any { " $it " in field || field.isNotBlank() && it.contains(field.trim()) && fold(track.artist) !in NOBODY }) track.artist else {
+    // Unless the song's title sits in there too.
+    val mixed = ' ' in title && " $title " in field
+    val artist = if (!mixed && credits.any { " $it " in field || field.isNotBlank() && it.contains(field.trim()) && fold(track.artist) !in NOBODY }) track.artist else {
         // Another version of the song has other singers. The ones the file mentions are surely right.
         val text = " ${fold("${track.artist} ${track.title} ${track.fileName.orEmpty()}")} "
         val named = song.channel.split(ARTIST_BREAK).filter { it.isNotBlank() && " ${normalise(it)} " in text }
         if (named.isEmpty() || named.size == credits.size) song.channel else named.joinToString(", ") { it.trim() }
     }
     val plain = song.title.replace(BRACKETED, " ").replace(Regex("\\s+"), " ").trim().ifEmpty { song.title }.let { if (hasSurprise(song.title, it)) song.title else it }
+        // "Song (Live)" is not to lose the part that sets it apart.
+        .let { name -> surprises("${track.artist} ${track.title}", name).fold(name) { n, word -> "$n (${word.replaceFirstChar(Char::uppercase)})" } }
     val name = if (artist != track.artist || normalise(cleanTitle(track.title)) == title) plain else track.title
     return SongName(artist, name).takeIf { it.artist != track.artist || it.title != track.title }
+}
+
+/**
+ * Names for a song that YouTube Music does not have, when it does know the singer: among the results is an artist
+ * whose full name the file mentions. The title is what stands before that name, or else after it.
+ */
+fun namesFromFile(track: Track, found: Collection<VideoCandidate>): SongName? {
+    val known = found.flatMap { it.channel.split(ARTIST_BREAK) }.map { it.trim() }.distinctBy(::normalise)
+        .filter { ' ' in normalise(it) }.map { artist -> artist to Regex(normalise(artist).split(' ').joinToString("[\\s.'’-]+") { Regex.escape(it) }, I) }
+    if (known.any { (_, words) -> words.containsMatchIn(track.artist) }) return null
+    val nobody = fold(track.artist) in NOBODY
+    val (artist, at) = known.mapNotNull { (artist, words) -> words.find(track.title)?.let { (if (artist == artist.uppercase()) it.value else artist) to it.range } }.minByOrNull { it.second.first } ?: return null
+    fun tidy(s: String) = s.replace(SITE, " ").replace(NOISE, " | ").split(PIECES).map { it.trim(' ', '-', '–', '.', '#') }.firstOrNull { p -> p.any(Char::isLetter) }
+    // With the singer first in the title, the artist's field holds the song.
+    val title = (if (!nobody) track.artist.takeIf { at.first == 0 } else tidy(track.title.take(at.first)) ?: tidy(track.title.drop(at.last + 1))) ?: return null
+    return SongName(artist, title)
 }

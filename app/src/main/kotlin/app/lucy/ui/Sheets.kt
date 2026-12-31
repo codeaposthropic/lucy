@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lucy.R
 import app.lucy.core.cleanTitle
+import androidx.compose.ui.text.input.ImeAction
+import app.lucy.data.lacksCover
 import app.lucy.core.SongName
 import app.lucy.core.Track
 import app.lucy.core.TrackKind
@@ -66,6 +68,7 @@ fun Sheets() {
                 is Sheet.TrackMenu -> TrackMenu(sheet)
                 is Sheet.AddTo -> AddTo(sheet.tracks)
                 is Sheet.Covers -> Covers(sheet.track)
+                is Sheet.Names -> Names(sheet.track)
                 Sheet.Devices -> Devices()
                 Sheet.Sleep -> Sleep()
                 Sheet.AddMusic -> Column(Modifier.padding(horizontal = 20.dp)) { Label("Add music", Type.title, modifier = Modifier.padding(bottom = 14.dp)); AddMusicButtons() }
@@ -123,10 +126,7 @@ private fun TrackMenu(sheet: Sheet.TrackMenu) {
     if (t.kind != TrackKind.DEMO) {
         Action(R.drawable.ic_monitor_play, "Full song on YouTube", "In Lucy, with synced lyrics. Pauses when the screen is off.") { close(); model.playVideo(t) }
         Action(R.drawable.ic_external_link, "Open in YouTube Music") { close(); model.openInYouTubeMusic(t) }
-        if (saved && t.kind == TrackKind.LOCAL && t.artist != "Unknown artist") Action(R.drawable.ic_arrow_up_down, "Swap song and artist", "When Lucy has them the wrong way round") {
-            model.library.change(t.id) { it.copy(title = it.artist, artist = cleanTitle(it.title), lyricSearch = if (it.hasLyrics) it.lyricSearch else 0) }
-            close()
-        }
+        if (saved && t.kind == TrackKind.LOCAL) Action(R.drawable.ic_pencil, "Edit song and artist") { close(Sheet.Names(t)) }
         if (saved) Action(R.drawable.ic_image, "Change cover") { close(Sheet.Covers(t)) }
         if (saved) Action(R.drawable.ic_trash_2, "Remove from library", if (t.kind == TrackKind.LOCAL) "The file stays on your phone" else null) { model.library.remove(t); close() }
     }
@@ -142,6 +142,29 @@ private fun AddTo(tracks: List<Track>) {
 }
 
 private enum class CoverSource(val label: String) { YOUTUBE("YouTube"), OFFICIAL("Album art") }
+
+/** For the songs Lucy cannot be sure of. The file itself is not changed. */
+@Composable
+private fun Names(track: Track) {
+    val model = LocalModel.current
+    var title by remember { mutableStateOf(track.title) }
+    var artist by remember { mutableStateOf(if (track.artist == "Unknown artist") "" else track.artist) }
+    Column(Modifier.padding(horizontal = 20.dp)) {
+        Label("Edit song and artist", Type.title, modifier = Modifier.padding(bottom = 12.dp))
+        Label("Song", Type.small, Ink.faint, Modifier.padding(bottom = 6.dp))
+        Field(title, "Song name", action = ImeAction.Next) { title = it }
+        Label("Artist", Type.small, Ink.faint, Modifier.padding(top = 12.dp, bottom = 6.dp))
+        Field(artist, "Artist name", action = ImeAction.Done) { artist = it }
+        if (artist.isNotBlank()) QuietButton("Swap them", R.drawable.ic_arrow_up_down, Modifier.padding(top = 12.dp)) { val song = artist; artist = cleanTitle(title); title = song }
+        MainButton("Save", modifier = Modifier.padding(vertical = 16.dp), enabled = title.isNotBlank()) {
+            model.library.change(track.id) {
+                // The new names are also a new chance to find a cover and lyrics.
+                it.copy(title = title.trim(), artist = artist.trim().ifEmpty { "Unknown artist" }, namesByHand = true, coverSearch = if (it.lacksCover) 0 else it.coverSearch, lyricSearch = if (it.hasLyrics) it.lyricSearch else 0)
+            }
+            model.sheet = null
+        }
+    }
+}
 
 @Composable
 private fun Covers(track: Track) {

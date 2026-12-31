@@ -13,6 +13,7 @@ import app.lucy.core.cleanTitle
 import app.lucy.core.coverName
 import app.lucy.core.fold
 import app.lucy.core.findSong
+import app.lucy.core.namesFromFile
 import app.lucy.core.pickCover
 import app.lucy.core.pickUpload
 import app.lucy.core.uploadName
@@ -21,6 +22,9 @@ import app.lucy.core.rightNames
 import app.lucy.core.net.YouTubeMusic
 import app.lucy.core.videoIdInName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -52,7 +56,7 @@ data class CoverStatus(
 val Track.lacksCover get() = kind == TrackKind.LOCAL && coverFile == null && coverUrl == null
 
 /** Raise this when the search gets better, and every song without proper album art is looked up once more. */
-private const val SEARCH = 4
+private const val SEARCH = 5
 /** Added to the generation of a cover chosen by hand. It is never replaced, but the names are still checked. */
 internal const val PICKED = 1000
 private const val VIDEO = "yt-"
@@ -60,6 +64,7 @@ private const val MUSIC = "ytm-"
 
 val Track.coverSearched get() = coverSearch >= SEARCH
 internal val Track.wantsLook get() = kind == TrackKind.LOCAL && coverSearch % PICKED < SEARCH
+private val Track.nobody get() = fold(artist) == "unknown artist"
 /** Version 1.4 already dealt with some covers. What it found, or what was picked by hand then, stays. Only the names are checked. */
 private val Track.coverIsOpen get() = coverSearch < PICKED && (coverSearch < 2 || lacksCover || coverUrl == null && ownCover == null && coverFile?.startsWith("yt") == false)
 
@@ -79,7 +84,6 @@ class CoverFinder(
     private val settings: JsonStore<Settings>, importer: Importer, private val scope: CoroutineScope,
 ) {
     private data class Session(val paused: Boolean = false, val failures: Int = 0, val skipped: Set<String> = emptySet(), val videoFailures: Int = 0, val later: Set<String> = emptySet())
-    private class Answer(val cover: String?, val names: SongName?)
     /** YouTube's ordinary search refused. YouTube Music may still be answering. */
     private class VideoTrouble(cause: IOException) : IOException(cause)
     /** YouTube Music does not have it. The slow search through ordinary videos waits until every song had its first turn. */
@@ -111,35 +115,15 @@ class CoverFinder(
                 else -> CoverPhase.LOOKING
             }
             show(phase, todo)
-            todo.firstOrNull()?.takeIf { phase == CoverPhase.LOOKING }
+            if (phase == CoverPhase.LOOKING) todo.take(AT_ONCE) else emptyList()
         }
         scope.launch(Dispatchers.IO) {
             while (true) {
-                val track = turns.first { it != null }!!
-                try {
-                    val answer = find(track)
-                    val file = answer.cover
-                    session.update { it.copy(failures = 0) }
-                    library.change(track.id) {
-                        if (!it.wantsLook) return@change it
-                        val named = answer.names?.let { n -> it.copy(title = n.title, artist = n.artist, lyricSearch = if (it.hasLyrics) it.lyricSearch else 0) } ?: it
-                        (if (file != null) named.withCover(file) else named).copy(coverSearch = it.coverSearch / PICKED * PICKED + SEARCH)
-                    }
-                    // A song that keeps the cover it had is neither news nor a miss.
-                    flow.update { if (file != null) it.copy(found = it.found + 1) else if (track.lacksCover) it.copy(missed = it.missed + 1) else it }
-                    delay(PAUSE_MS)
-                } catch (e: NeedsVideo) {
-                    session.update { it.copy(failures = 0, later = it.later + track.id) }
-                    delay(PAUSE_MS)
-                } catch (e: VideoTrouble) {
-                    // Only this song has to wait. The rest may well be on YouTube Music.
-                    session.update { it.copy(failures = 0, videoFailures = it.videoFailures + 1, skipped = it.skipped + track.id) }
-                    delay(PAUSE_MS)
-                } catch (e: IOException) {
-                    // Go on to the next song, so that one bad answer cannot hold up all the others.
-                    session.update { it.copy(failures = it.failures + 1, skipped = it.skipped + track.id) }
-                    delay(PAUSE_MS * 3)
-                }
+                val batch = turns.first { it.isNotEmpty() }
+                val answered = coroutineScope { batch.map { async { look(it) } }.awaitAll() }
+                // One bad answer is about that song. Only when all fail is YouTube, or the connection, in trouble.
+                session.update { it.copy(failures = if (answered.any { ok -> ok }) 0 else it.failures + 1) }
+                delay(PAUSE_MS)
             }
         }
         scope.launch {
@@ -153,12 +137,34 @@ class CoverFinder(
         }
     }
 
+    /** Deals with one song. False when nobody answered. */
+    private suspend fun look(track: Track): Boolean {
+        try {
+            val file = find(track)
+            library.change(track.id) {
+                if (!it.wantsLook) return@change it
+                (if (file != null) it.withCover(file) else it).copy(coverSearch = it.coverSearch / PICKED * PICKED + SEARCH)
+            }
+            // A song that keeps the cover it had is neither news nor a miss.
+            flow.update { if (file != null) it.copy(found = it.found + 1) else if (track.lacksCover) it.copy(missed = it.missed + 1) else it }
+        } catch (_: NeedsVideo) {
+            session.update { it.copy(later = it.later + track.id) }
+        } catch (_: VideoTrouble) {
+            // Only this song has to wait. The rest may well be on YouTube Music.
+            session.update { it.copy(videoFailures = it.videoFailures + 1, skipped = it.skipped + track.id) }
+        } catch (_: IOException) {
+            session.update { it.copy(skipped = it.skipped + track.id) }
+            return false
+        }
+        return true
+    }
+
     /** What looks most wrong in the library comes first: one title under several artists, which is often the singer's name, then no artist, then no cover. */
     private fun inOrder(tracks: List<Track>, session: Session): List<Track> {
         val todo = tracks.filter { it.wantsLook && it.id !in session.skipped }
         if (todo.size < 2) return todo
         val shared = tracks.filter { it.kind == TrackKind.LOCAL }.groupBy { fold(cleanTitle(it.title)) }.filterValues { same -> same.distinctBy { fold(it.artist) }.size > 1 }.values.flatten().mapTo(HashSet()) { it.id }
-        return todo.sortedBy { if (it.id in session.later) 4 else if (it.id in shared) 0 else if (fold(it.artist) == "unknown artist") 1 else if (it.lacksCover) 2 else 3 }
+        return todo.sortedBy { if (it.id in session.later) 4 else if (it.id in shared) 0 else if (it.nobody) 1 else if (it.lacksCover) 2 else 3 }
     }
 
     private fun show(phase: CoverPhase, todo: List<Track>) = flow.update { s ->
@@ -187,18 +193,23 @@ class CoverFinder(
         }
     }
 
-    /** What YouTube knows about a file. Nothing at all when no song is clearly this one. */
-    private suspend fun find(track: Track): Answer {
+    private fun rename(track: Track, names: SongName) = library.change(track.id) {
+        if (it.namesByHand) it else it.copy(title = names.title, artist = names.artist, lyricSearch = if (it.hasLyrics) it.lyricSearch else 0)
+    }
+
+    /** Puts the names right and returns the saved cover's file name, or null when no song is clearly this one. */
+    private suspend fun find(track: Track): String? {
+        val seen = LinkedHashMap<String, VideoCandidate>()
         val song = try {
-            findSong(track) { catalog.songs(it, track.duration) }
+            findSong(track, seen) { catalog.songs(it, track.duration) }
         } catch (e: HttpException) {
             // Slow down when told to. Any other refusal still leaves the ordinary videos to try.
             if (e.status == 429 || !track.lacksCover) throw e else null
         }
-        val names = song?.let { rightNames(track, it) }
-        if (!track.coverIsOpen) return Answer(null, names)
-        val cover = song?.art?.let { saveArt(it) } ?: if (!track.lacksCover) null else if (track.id !in session.value.later) throw NeedsVideo() else try { findVideo(track) } catch (e: IOException) { throw VideoTrouble(e) }
-        return Answer(cover, names)
+        // Before the cover, because looking for that can fail.
+        (if (song != null) rightNames(track, song) else namesFromFile(track, seen.values))?.let { rename(track, it) }
+        if (!track.coverIsOpen) return null
+        return song?.art?.let { saveArt(it) } ?: if (!track.lacksCover) null else if (track.id !in session.value.later) throw NeedsVideo() else try { findVideo(track) } catch (e: IOException) { throw VideoTrouble(e) }
     }
 
     private suspend fun findVideo(track: Track): String? {
@@ -260,6 +271,8 @@ class CoverFinder(
 
     companion object {
         private const val MAX_FAILURES = 3
+        /** One at a time takes many minutes for a big library. */
+        private const val AT_ONCE = 4
         /** A breather between songs, so a big library does not look like an attack. */
         private const val PAUSE_MS = 600L
         private const val RETRY_MS = 5 * 60_000L
