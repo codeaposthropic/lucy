@@ -1,7 +1,9 @@
 package app.lucy
 
+import android.app.SearchManager
 import android.content.Intent
 import android.os.Bundle
+import android.provider.MediaStore
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -89,6 +91,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receive(intent: Intent) {
+        if (intent.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) return model.playSaid(intent.getStringExtra(SearchManager.QUERY).orEmpty())
         if (intent.action != Intent.ACTION_SEND) return
         model.sharedLink = intent.getStringExtra(Intent.EXTRA_TEXT)
         model.tab = Tab.SYNC

@@ -150,4 +150,9 @@ class FeaturesTest {
         assertEquals("", fold(" - "))
         assertEquals("and", fold("&"))
     }
+
+    @Test fun `the end of a word is written the way it is said`() {
+        val words = mapOf("दर्द" to "dard", "दोस्त" to "dost", "मस्त" to "mast", "धर्म" to "dharm", "जन्म" to "janm", "मन्त्र" to "mantra", "सत्य" to "satya", "चन्द्र" to "chandra", "विश्व" to "vishva")
+        for ((from, to) in words) assertEquals(to, romanise(from))
+    }
 }

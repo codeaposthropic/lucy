@@ -39,6 +39,9 @@ fun romanise(text: String): String {
 
 val Lyrics.canBeRomanised get() = lines.any { l -> l.text.any { it in '\u0904'..'\u0939' } }
 
+private val SOFT = setOf("r", "l", "v", "n", "m")
+private fun needsVowel(before: String, end: String) = end == "y" || end in SOFT && before !in SOFT
+
 private fun word(w: String): String {
     val s = ArrayList<Syllable>()
     var i = 0
@@ -67,10 +70,10 @@ private fun word(w: String): String {
             i++
         }
     }
-    // The unwritten "a" is silent at the end of a word, unless two consonants come before it, and in the middle between two spoken vowels.
+    // The unwritten "a" is silent at the end of a word, unless the cluster before it can't be said without (dard, but mantra), and in the middle between two spoken vowels.
     fun spoken(k: Int) = s.getOrNull(k)?.vowel != null
     val last = s.lastIndex
-    if (last > 0 && !s[last].written && s[last].tail.isEmpty() && spoken(last - 1)) s[last].vowel = null
+    if (last > 0 && !s[last].written && s[last].tail.isEmpty() && (spoken(last - 1) || !needsVowel(s[last - 1].consonant, s[last].consonant))) s[last].vowel = null
     for (k in last - 1 downTo 1) if (!s[k].written && s[k].tail.isEmpty() && s[k - 1].tail.isEmpty() && spoken(k - 1) && spoken(k + 1) && s[k + 1].consonant.isNotEmpty()) s[k].vowel = null
     val sounds = s.count { it.vowel != null }
     return buildString {

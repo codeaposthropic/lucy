@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -23,6 +24,8 @@ import app.lucy.ui.Artwork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Cover, song and three buttons on the home screen. */
@@ -44,6 +47,8 @@ class LucyWidget : AppWidgetProvider() {
 class WidgetPainter(private val app: LucyApp) {
     private data class Shown(val id: String?, val title: String, val artist: String, val cover: Any?, val playing: Boolean)
     private var shown: Shown? = null
+    /** One at a time, or an older song could be painted last. */
+    private val turn = Mutex()
     private var picture: Pair<Any?, Bitmap?>? = null
     @Volatile private var track: Track? = null
     @Volatile private var playing = false
@@ -56,10 +61,13 @@ class WidgetPainter(private val app: LucyApp) {
         app.scope.launch { if (ids.isNotEmpty()) draw(onlyChanges = true) }
     }
 
-    suspend fun draw(onlyChanges: Boolean = false) {
+    suspend fun draw(onlyChanges: Boolean = false) = turn.withLock { paint(onlyChanges) }
+
+    private suspend fun paint(onlyChanges: Boolean) {
         val t = track ?: app.queue.value.let { q -> q.mediaIds.getOrNull(q.index) }?.removePrefix(AudioBus.CLIP)?.let(app.library::find)
         val next = Shown(t?.id, t?.title ?: "Lucy", t?.artist ?: "Tap to pick a song", t?.let(app.library::artwork), playing)
-        synchronized(this) { if (onlyChanges && next == shown) return; shown = next }
+        if (onlyChanges && next == shown) return
+        shown = next
         // Widgets are sent from one process to another, which only works for small pictures.
         val art = picture?.takeIf { it.first == next.cover }?.second ?: withContext(Dispatchers.IO) { t?.let { runCatching { Artwork.bitmap(app, app.library, it, 240) }.getOrNull() } }.also { picture = next.cover to it }
         val v = RemoteViews(app.packageName, R.layout.widget)
@@ -73,7 +81,7 @@ class WidgetPainter(private val app: LucyApp) {
         v.setOnClickPendingIntent(R.id.next, press(LucyWidget.NEXT))
         v.setOnClickPendingIntent(R.id.back, press(LucyWidget.BACK))
         v.setOnClickPendingIntent(R.id.widget, PendingIntent.getActivity(app, 1, Intent(app, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-        AppWidgetManager.getInstance(app).updateAppWidget(ComponentName(app, LucyWidget::class.java), v)
+        AppWidgetManager.getInstance(app).updateAppWidget(ids, v)
     }
 }
 
@@ -100,6 +108,6 @@ class WidgetButtons : BroadcastReceiver() {
             }
             // Let go only when the service stands on its own.
             app.scope.launch(Dispatchers.Main) { delay(2500); c.release(); wait.finish() }
-        }, app.mainExecutor)
+        }, ContextCompat.getMainExecutor(app))
     }
 }

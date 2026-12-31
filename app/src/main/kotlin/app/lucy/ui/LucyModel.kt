@@ -8,6 +8,7 @@ import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
@@ -25,6 +26,9 @@ import app.lucy.core.Artist
 import app.lucy.core.DeviceProfile
 import app.lucy.core.EqPreset
 import app.lucy.core.EqSettings
+import app.lucy.core.LibraryFilter
+import app.lucy.core.filterTracks
+import kotlinx.coroutines.flow.first
 import app.lucy.core.Lyrics
 import app.lucy.core.needsLiningUp
 import app.lucy.core.SmartPlaylist
@@ -119,7 +123,7 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
                 waiting.clear()
                 refresh()
             }
-        }, application.mainExecutor)
+        }, ContextCompat.getMainExecutor(application))
         viewModelScope.launch { app.library.store.state.collect { refresh() } }
     }
 
@@ -222,6 +226,15 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
         val list = from.filter { it.isFull }
         library.remember(list)
         start(list.map { it.id }, list.indexOfFirst { it.id == track.id })
+    }
+
+    /** "Play … on Lucy", said to the phone. No words means anything will do. */
+    fun playSaid(words: String) {
+        val all = library.store.value.tracks.filter { it.isFull }
+        val found = if (words.isBlank()) all.shuffled() else filterTracks(all, LibraryFilter.ALL, words)
+        if (found.isNotEmpty()) return play(found[0], found.take(100))
+        // Said while Lucy was closed, its screen isn't there yet to show a message.
+        viewModelScope.launch { app.messages.subscriptionCount.first { it > 0 }; app.message(if (all.isEmpty()) "There are no songs in Lucy yet" else "No song in your library matches “$words”") }
     }
 
     fun shufflePlay(tracks: List<Track>) {

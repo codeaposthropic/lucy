@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -52,7 +53,6 @@ import app.lucy.data.withCover
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -265,7 +265,7 @@ private fun LockScreenPreview() {
         Backdrop(track, Modifier.fillMaxSize(), 0.75f)
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { IconAction(R.drawable.ic_x, "Close preview", Ink.soft) { model.sheet = null } }
-            Label(clock.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())), Type.row, Ink.soft)
+            Label(clock.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.current.platformLocale)), Type.row, Ink.soft)
             Label(clock.format(DateTimeFormatter.ofPattern("H:mm")), Type.hero.copy(fontSize = 82.sp, lineHeight = 90.sp, fontWeight = FontWeight.SemiBold))
             Spacer(Modifier.weight(1f))
             for (o in -1..1) {

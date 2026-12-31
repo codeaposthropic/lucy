@@ -6,6 +6,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.media3.cast.CastPlayer
 import androidx.media3.cast.DefaultMediaItemConverter
 import androidx.media3.cast.MediaItemConverter
@@ -72,8 +73,8 @@ class Casting(private val app: LucyApp) {
         waiting += then
         if (waiting.size > 1) return
         try {
-            CastContext.getSharedInstance(app, Executors.newSingleThreadExecutor()).addOnSuccessListener(app.mainExecutor) { c -> context = c; waiting.toList().also { waiting.clear() }.forEach { it(c) } }
-                .addOnFailureListener(app.mainExecutor) { Log.w("Lucy", "No casting on this phone", it); waiting.clear() }
+            CastContext.getSharedInstance(app, Executors.newSingleThreadExecutor()).addOnSuccessListener(ContextCompat.getMainExecutor(app)) { c -> context = c; waiting.toList().also { waiting.clear() }.forEach { it(c) } }
+                .addOnFailureListener(ContextCompat.getMainExecutor(app)) { Log.w("Lucy", "No casting on this phone", it); waiting.clear() }
         } catch (e: RuntimeException) { Log.w("Lucy", "No casting on this phone", e); waiting.clear() }
     }
 
