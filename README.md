@@ -7,6 +7,7 @@ A free music player for Android. No ads, no tracking, and no account needed. Con
 - Synced lyrics from `.lrc` files or LRCLIB, kept on the phone after the first time
 - Discover: full songs from Audius that play in the background and can be downloaded when the artist allows it
 - For you: new songs based on your YouTube likes, the latest music from channels you follow, and your liked songs ([set-up](docs/google-sign-in.md))
+- Covers from YouTube for songs on the phone that have none, found by title, artist and length and kept offline
 - YouTube songs in the official player with synced lyrics. Its rules apply: the video stays visible, playback pauses with the screen off, and the sound does not go through the EQ
 
 ## Install
