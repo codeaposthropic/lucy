@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.lucy.R
@@ -114,6 +115,7 @@ fun SyncScreen(padding: PaddingValues) {
         item { CoverSettings() }
         item { TransferDemo(data.links) }
         item { KeyField() }
+        item { Version() }
     }
 }
 
@@ -141,6 +143,14 @@ private fun LinkRow(link: SyncLink, tracks: List<Track>) {
     }
 }
 
+/** So that a question about a problem can be answered with a number. */
+@Composable
+private fun Version() {
+    val context = LocalContext.current
+    val name = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+    Label("Lucy $name", Type.small, Ink.faint, Modifier.padding(horizontal = 20.dp, vertical = 18.dp))
+}
+
 @Composable
 private fun CoverSettings() {
     val model = LocalModel.current
@@ -148,7 +158,7 @@ private fun CoverSettings() {
     val c by model.app.covers.status.collectAsState()
     val data by model.library.store.state.collectAsState()
     val unmatched = data.tracks.count { it.lacksCover && it.coverSearched }
-    SectionTitle("Covers for your songs", note = when (c.phase) {
+    SectionTitle("Covers and names for your songs", note = when (c.phase) {
         CoverPhase.LOOKING -> "Working on it, ${c.left} left."
         CoverPhase.NEEDS_WIFI -> "${songs(c.left)} waiting for Wi-Fi."
         CoverPhase.OFFLINE -> "${songs(c.left)} waiting for a connection."
@@ -156,7 +166,7 @@ private fun CoverSettings() {
         CoverPhase.PAUSED -> "Stopped with ${songs(c.left)} to go."
         else -> if (unmatched > 0) "${songs(unmatched)} had no clear match on YouTube." else "Covers you pick yourself are never replaced."
     })
-    SwitchRow("Find covers on YouTube", "Album art from YouTube Music for the songs on this phone. Lucy sends the song's name and artist, and keeps the picture for offline.", s.autoCovers) { on -> model.app.settings.update { it.copy(autoCovers = on) } }
+    SwitchRow("Find covers on YouTube", "Album art from YouTube Music for the songs on this phone. A clear match also corrects swapped song and artist names. Lucy sends the song's name and artist, and keeps the picture for offline.", s.autoCovers) { on -> model.app.settings.update { it.copy(autoCovers = on) } }
     if (s.autoCovers) {
         SwitchRow("Also on mobile data", "Otherwise Lucy waits for Wi-Fi.", s.coversOnMobile) { on -> model.app.settings.update { it.copy(coversOnMobile = on) } }
         if (c.phase == CoverPhase.PAUSED || c.phase == CoverPhase.TROUBLE) QuietButton("Continue", R.drawable.ic_image, Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { model.app.covers.resume() }
