@@ -10,7 +10,7 @@ import java.net.URLEncoder
 
 class HttpException(val status: Int) : IOException("The server answered $status")
 
-/** The few GET requests Lucy makes. No accounts, no cookies kept, nothing about the user is sent. */
+/** The few requests Lucy makes. No cookies are kept. Only "For you" sends anything about the user: a Google token to YouTube, and artist names to Deezer. */
 object Http {
     private const val AGENT = "Lucy/1.0 (Android music player)"
     const val DESKTOP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
@@ -24,6 +24,19 @@ object Http {
             setRequestProperty("User-Agent", AGENT)
             headers.forEach(::setRequestProperty)
         }
+
+    /** A POST without a body, for the one service that insists on it. */
+    suspend fun post(url: String) = withContext(Dispatchers.IO) {
+        val c = open(url, mapOf("Content-Type" to "application/x-www-form-urlencoded"))
+        try {
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.outputStream.close()
+            if (c.responseCode !in 200..299) throw HttpException(c.responseCode)
+        } finally {
+            c.disconnect()
+        }
+    }
 
     suspend fun text(url: String, headers: Map<String, String> = emptyMap(), limit: Int = 8_000_000): String = withContext(Dispatchers.IO) {
         val c = open(url, headers)

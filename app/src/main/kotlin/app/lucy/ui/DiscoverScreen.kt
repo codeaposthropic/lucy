@@ -73,6 +73,7 @@ fun DiscoverScreen(padding: PaddingValues) {
             Label("Discover", Type.hero, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 14.dp))
             Field(model.search, "Song, artist or album", Modifier.padding(horizontal = 20.dp), R.drawable.ic_search, onSubmit = { term = model.search.trim() }) { model.search = it }
         }
+        if (!searching) item { Column { ForYouSection() } }
         item { SectionTitle(if (searching) "Free full songs" else "Free full songs, trending", note = "From Audius. They play with your EQ, in the background and over games. The arrow downloads a song to your library.") }
         if (!searching) item { Choices(GENRES, genre, { it.second }, Modifier.padding(bottom = 8.dp)) { genre = it } }
         tracks(free, "Nothing free matches that. Look below for the official song.", { retry++ }) { t, list ->

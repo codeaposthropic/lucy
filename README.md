@@ -1,11 +1,12 @@
 # Lucy
 
-A free music player for Android. No ads, no accounts, no tracking.
+A free music player for Android. No ads, no tracking, and no account needed. Connecting YouTube is optional.
 
 - Plays FLAC, ALAC, WAV, AIFF, MP3, AAC, OGG and Opus from the phone, offline
 - 10-band EQ with bass and air shelves, true-peak limiter, ReplayGain, crossfade and gapless albums
 - Synced lyrics from `.lrc` files or LRCLIB, kept on the phone after the first time
 - Discover: full songs from Audius that play in the background and can be downloaded when the artist allows it
+- For you: new songs based on your YouTube likes, the latest music from channels you follow, and your liked songs ([set-up](docs/google-sign-in.md))
 - YouTube songs in the official player with synced lyrics. Its rules apply: the video stays visible, playback pauses with the screen off, and the sound does not go through the EQ
 
 ## Install

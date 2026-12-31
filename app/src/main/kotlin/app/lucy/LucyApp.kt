@@ -7,6 +7,7 @@ import app.lucy.core.LyricTiming
 import app.lucy.data.Analyzer
 import app.lucy.data.Catalog
 import app.lucy.data.Downloads
+import app.lucy.data.ForYouRepo
 import app.lucy.data.Importer
 import app.lucy.data.JsonStore
 import app.lucy.data.Library
@@ -32,6 +33,7 @@ class LucyApp : Application() {
     lateinit var importer: Importer private set
     lateinit var analyzer: Analyzer private set
     lateinit var downloads: Downloads private set
+    lateinit var forYou: ForYouRepo private set
     lateinit var output: OutputWatcher private set
 
     /** Short notes for the user, shown at the bottom of the screen. */
@@ -49,6 +51,7 @@ class LucyApp : Application() {
         importer = Importer(this, library, lyrics, scope)
         analyzer = Analyzer(this, library, scope)
         downloads = Downloads(library, lyrics, scope, ::message)
+        forYou = ForYouRepo(this, scope)
         bus.apply(settings.value)
         scope.launch { settings.state.collect(bus::apply) }
         output = OutputWatcher(this) { if (settings.value.followOutput) useProfile(it.profileId) }
