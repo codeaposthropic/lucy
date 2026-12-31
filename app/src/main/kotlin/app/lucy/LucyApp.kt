@@ -14,6 +14,7 @@ import app.lucy.data.Http
 import app.lucy.data.Importer
 import app.lucy.data.JsonStore
 import app.lucy.data.Library
+import app.lucy.data.NewSongs
 import app.lucy.data.LyricsFinder
 import app.lucy.data.LyricsRepo
 import app.lucy.data.LyricsSearch
@@ -36,6 +37,7 @@ class LucyApp : Application() {
     lateinit var catalog: Catalog private set
     lateinit var bus: AudioBus private set
     lateinit var importer: Importer private set
+    lateinit var newSongs: NewSongs private set
     lateinit var analyzer: Analyzer private set
     lateinit var downloads: Downloads private set
     lateinit var forYou: ForYouRepo private set
@@ -59,6 +61,7 @@ class LucyApp : Application() {
         }
         bus = AudioBus(library::find)
         importer = Importer(this, library, lyrics, scope)
+        newSongs = NewSongs(this, settings, library, importer, scope)
         analyzer = Analyzer(this, library, scope)
         downloads = Downloads(library, lyrics, scope, ::message)
         forYou = ForYouRepo(this, scope, ::message)

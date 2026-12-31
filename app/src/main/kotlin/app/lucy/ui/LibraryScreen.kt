@@ -1,8 +1,6 @@
 package app.lucy.ui
 
-import android.Manifest
 import android.net.Uri
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -38,11 +36,13 @@ import androidx.compose.ui.unit.dp
 import app.lucy.R
 import app.lucy.core.LibraryFilter
 import app.lucy.core.Track
+import app.lucy.core.TrackKind
 import app.lucy.core.byLetter
 import app.lucy.core.filterTracks
 import app.lucy.core.formatTime
 import app.lucy.core.groupAlbums
 import app.lucy.core.toM3u8
+import app.lucy.data.Importer
 
 @Composable
 fun AddMusicButtons() {
@@ -55,7 +55,7 @@ fun AddMusicButtons() {
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         MainButton("Find music on this phone", R.drawable.ic_smartphone, Modifier.fillMaxWidth()) {
-            permission.launch(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE)
+            permission.launch(Importer.PERMISSION)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             QuietButton("Import folder", R.drawable.ic_folder_plus, Modifier.weight(1f)) { folder.launch(null) }
@@ -110,6 +110,7 @@ private fun LibraryRoot(padding: PaddingValues) {
                 }
             }
             item { ImportCard(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp)) }
+            if (data.tracks.any { it.kind == TrackKind.LOCAL }) item { NewSongsCard(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp)) }
             item { CoverCard(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp)) }
             if (data.tracks.isEmpty() && data.playlists.isEmpty()) {
                 item { Empty("No music here yet", "Import a folder, or save songs from Discover.", R.drawable.ic_library) { AddMusicButtons() } }

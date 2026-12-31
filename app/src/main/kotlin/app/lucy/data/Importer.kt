@@ -1,10 +1,13 @@
 package app.lucy.data
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
@@ -12,16 +15,22 @@ import android.provider.OpenableColumns
 import app.lucy.audio.FileSource
 import app.lucy.audio.PcmReader
 import app.lucy.core.NATURAL
+import app.lucy.core.PhoneFile
+import app.lucy.core.SHORTEST_SONG
 import app.lucy.core.Track
 import app.lucy.core.TrackKind
+import app.lucy.core.Watch
 import app.lucy.core.localTrackId
+import app.lucy.core.newFiles
 import app.lucy.core.parseLrc
 import app.lucy.core.tags.Picture
 import app.lucy.core.tags.TagReader
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
@@ -37,15 +46,18 @@ data class ImportProgress(
     val rejected: List<Pair<String, String>> = emptyList(),
     val running: Boolean = true,
     val playlist: String? = null,
+    /** Lucy found the songs herself. */
+    val automatic: Boolean = false,
 )
 
 /** Reads music where it already is. Nothing is copied; only tags, covers and lyrics are kept by Lucy. */
 class Importer(private val context: Context, private val library: Library, private val lyrics: LyricsRepo, private val scope: CoroutineScope) {
-    private class Item(val uri: Uri, val name: String, val size: Long, val folder: String, val path: String)
+    private class Item(val uri: Uri, val name: String, val size: Long, val folder: String, val path: String, val modified: Long = 0, val added: Long? = null, val location: String = path)
     private class Found(val name: String?, val audio: List<Item>, val lyrics: Map<String, Item>, val covers: Map<String, Item>)
 
     val progress = MutableStateFlow<ImportProgress?>(null)
     private var job: Job? = null
+    private var automatic = false
 
     fun folder(tree: Uri, asPlaylist: Boolean) {
         context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -63,10 +75,72 @@ class Importer(private val context: Context, private val library: Library, priva
     fun cancel() { job?.cancel(); progress.value = progress.value?.copy(running = false) }
     fun dismiss() { if (progress.value?.running != true) progress.value = null }
 
-    private fun run(asPlaylist: Boolean, find: () -> Found) {
-        if (job?.isActive == true) return
+    val mayReadPhone get() = context.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED
+
+    /** Folders on this phone that were imported and can still be read. Cloud folders are left alone: listing them costs data. */
+    private val folders get() = context.contentResolver.persistedUriPermissions.filter { it.isReadPermission && it.uri.authority == "com.android.externalstorage.documents" && DocumentsContract.isTreeUri(it.uri) }.map { it.uri }
+
+    /**
+     * Adds the songs that reached the phone since the last look, and nothing else. Quiet when there are none.
+     * Returns what to remember for the next look and whether a file was still being copied.
+     */
+    suspend fun addNew(watch: Watch): Pair<Watch, Boolean> {
+        var result = watch to false
+        val mine = synchronized(this) {
+            val before = job
+            scope.launch(Dispatchers.IO) {
+                before?.join()
+                val phone = if (mayReadPhone) runCatching(::mediaStore).getOrNull() else null
+                val trees = folders.mapNotNull { tree -> runCatching { tree.toString() to walk(tree) }.getOrNull() }
+                val sources = (listOfNotNull(phone?.let { null to it }) + trees).flatMap { (tree, found) ->
+                    found.audio.map { PhoneFile(localTrackId(it.name, it.size), it.uri.toString(), it.location, it.modified, it.added, tree) to (it to found) }
+                }
+                val data = library.store.value
+                val new = newFiles(sources.map { it.first }, data.tracks, data.forgotten, watch, System.currentTimeMillis())
+                result = new.watch to new.unfinished
+                if (new.add.isEmpty()) return@launch
+                val byUri = sources.associate { (file, item) -> file.uri to item }
+                val refused = HashSet<String>()
+                var p = ImportProgress(total = new.add.size, automatic = true)
+                for (file in new.add) {
+                    if (!isActive) break
+                    val (item, found) = byUri.getValue(file.uri)
+                    p = p.copy(current = item.name)
+                    progress.value = p
+                    try {
+                        library.save(read(file.id, item, found, SHORTEST_SONG))
+                        p = p.copy(added = p.added + 1)
+                    } catch (_: Exception) {
+                        // Not worth a message, because nobody asked for this file. One that has gone missing gets another chance.
+                        if (readable(file.uri)) refused += file.id
+                    }
+                    p = p.copy(done = p.done + 1)
+                    progress.value = p
+                }
+                progress.value = if (p.added > 0) p.copy(running = false, current = "") else null
+                result = new.watch.copy(seen = new.watch.seen + refused) to new.unfinished
+            }.also { job = it; automatic = true }
+        }
+        try {
+            mine.join()
+        } catch (e: CancellationException) {
+            mine.cancel()
+            progress.update { if (it?.automatic == true && it.running) it.copy(running = false) else it }
+            throw e
+        }
+        return result
+    }
+
+    @Synchronized private fun run(asPlaylist: Boolean, find: () -> Found) {
+        // What someone asks for goes before what Lucy does by herself.
+        val before = job?.takeIf { it.isActive }
+        if (before != null && !automatic) return
+        before?.cancel()
+        automatic = false
         progress.value = ImportProgress(current = "Looking for music")
         job = scope.launch(Dispatchers.IO) {
+            before?.join()
+            progress.value = ImportProgress(current = "Looking for music")
             val found = runCatching(find).getOrElse {
                 progress.value = ImportProgress(running = false, rejected = listOf("Folder" to "Android would not open it"))
                 return@launch
@@ -112,7 +186,7 @@ class Importer(private val context: Context, private val library: Library, priva
 
     private fun readable(uri: String?) = uri != null && runCatching { context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")!!.close() }.isSuccess
 
-    private fun read(id: String, item: Item, found: Found): Track {
+    private fun read(id: String, item: Item, found: Found, shortest: Double = 0.0): Track {
         if (item.size == 0L) throw Refused("Empty file")
         val tags = FileSource(context, item.uri).use { src ->
             if (src.size == 0L) throw Refused("Empty file")
@@ -129,6 +203,7 @@ class Importer(private val context: Context, private val library: Library, priva
         if (heard == 0) throw Refused("No sound in this file")
         val duration = tags.duration?.takeIf { it > 0 } ?: retrieverDuration(item.uri)
         if (duration <= 0) throw Refused("No playable length")
+        if (duration < shortest) throw Refused("Too short for a song")
 
         val folderCover = found.covers[item.folder]
         val cover = tags.picture ?: folderCover?.let { c -> runCatching { FileSource(context, c.uri).use { Picture("image/*", it.read(0, minOf(it.size, 12_000_000).toInt())) } }.getOrNull() }
@@ -174,7 +249,7 @@ class Importer(private val context: Context, private val library: Library, priva
         val out = ArrayList<Item>()
         val root = DocumentsContract.getTreeDocumentId(tree)
         val pending = ArrayDeque(listOf(root to ""))
-        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_SIZE, Document.COLUMN_MIME_TYPE)
+        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_SIZE, Document.COLUMN_MIME_TYPE, Document.COLUMN_LAST_MODIFIED)
         while (pending.isNotEmpty()) {
             val (id, folder) = pending.removeFirst()
             context.contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id), columns, null, null, null)?.use { c ->
@@ -182,7 +257,7 @@ class Importer(private val context: Context, private val library: Library, priva
                     val name = c.getString(1) ?: continue
                     if (name.startsWith(".")) continue
                     if (c.getString(3) == Document.MIME_TYPE_DIR) pending += c.getString(0) to "$folder/$name"
-                    else out += Item(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)), name, c.getLong(2), folder, "$folder/$name")
+                    else out += Item(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)), name, c.getLong(2), folder, "$folder/$name", c.getLong(4), location = "${root.substringAfter(':')}$folder/$name")
                 }
             }
         }
@@ -206,20 +281,22 @@ class Importer(private val context: Context, private val library: Library, priva
 
     private fun mediaStore(): Found {
         val out = ArrayList<Item>()
-        val columns = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DURATION)
+        val columns = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.DATE_ADDED, MediaStore.Audio.Media.DATA)
         context.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, columns, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null, null)?.use { c ->
             while (c.moveToNext()) {
-                // Under 20 seconds is almost always a message tone or a game sound.
-                if (c.getLong(3) in 1..19_999) continue
+                if (c.getLong(3) in 1 until (SHORTEST_SONG * 1000).toLong()) continue
                 val name = c.getString(1) ?: continue
-                out += Item(Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, c.getLong(0).toString()), name, c.getLong(2), "", name)
+                out += Item(Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, c.getLong(0).toString()), name, c.getLong(2), "", name, c.getLong(4) * 1000, c.getLong(5) * 1000, c.getString(6) ?: name)
             }
         }
         return sort(null, out)
     }
 
-    private companion object {
-        val AUDIO = setOf("flac", "alac", "wav", "wave", "aif", "aiff", "aifc", "mp3", "m4a", "m4b", "mp4", "ogg", "oga", "opus", "aac")
-        val COVER_NAMES = listOf("cover", "folder", "front", "album", "albumart")
+    companion object {
+        /** What Android asks for before it lists the music on the phone. */
+        val PERMISSION = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+        private val AUDIO = setOf("flac", "alac", "wav", "wave", "aif", "aiff", "aifc", "mp3", "m4a", "m4b", "mp4", "ogg", "oga", "opus", "aac")
+        private val COVER_NAMES = listOf("cover", "folder", "front", "album", "albumart")
     }
 }
