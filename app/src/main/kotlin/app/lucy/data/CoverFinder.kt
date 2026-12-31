@@ -10,10 +10,18 @@ import app.lucy.core.Track
 import app.lucy.core.VideoCandidate
 import app.lucy.core.TrackKind
 import app.lucy.core.coverName
+import app.lucy.core.findSong
 import app.lucy.core.pickCover
+import app.lucy.core.pickUpload
+import app.lucy.core.uploadName
+import app.lucy.core.SongName
+import app.lucy.core.rightNames
 import app.lucy.core.net.YouTubeMusic
 import app.lucy.core.videoIdInName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,17 +49,21 @@ data class CoverStatus(
 val Track.lacksCover get() = kind == TrackKind.LOCAL && coverFile == null && coverUrl == null
 
 /** Raise this when the search gets better, and every song without proper album art is looked up once more. */
-private const val SEARCH = 2
+private const val SEARCH = 3
+/** Stands above every generation: a cover chosen by hand is never searched for again. */
+private const val PICKED = 1000
 private const val VIDEO = "yt-"
 private const val MUSIC = "ytm-"
 
 val Track.coverSearched get() = coverSearch >= SEARCH
-private val Track.wantsCover get() = kind == TrackKind.LOCAL && !coverSearched
+private val Track.wantsLook get() = kind == TrackKind.LOCAL && !coverSearched
+/** Version 1.4 already dealt with some covers. What it found, or what was picked by hand then, stays. Only the names are checked. */
+private val Track.coverIsOpen get() = coverSearch < 2 || lacksCover || coverUrl == null && ownCover == null && coverFile?.startsWith("yt") == false
 
 /** Puts a found cover on a song and remembers the one its file came with. */
 fun Track.withCover(file: String?, url: String? = null): Track {
     val own = coverFile?.takeIf { !it.startsWith(VIDEO) && !it.startsWith(MUSIC) }
-    return copy(coverFile = file, coverUrl = url, coverSearch = SEARCH, ownCover = ownCover ?: own)
+    return copy(coverFile = file, coverUrl = url, coverSearch = PICKED, ownCover = ownCover ?: own)
 }
 
 /**
@@ -64,7 +76,10 @@ class CoverFinder(
     private val settings: JsonStore<Settings>, importer: Importer, private val scope: CoroutineScope,
 ) {
     private enum class Net { NONE, METERED, FREE }
-    private data class Session(val paused: Boolean = false, val failures: Int = 0, val skipped: Set<String> = emptySet())
+    private data class Session(val paused: Boolean = false, val failures: Int = 0, val skipped: Set<String> = emptySet(), val videoFailures: Int = 0)
+    private class Answer(val cover: String?, val names: SongName?)
+    /** YouTube's ordinary search refused. YouTube Music may still be answering. */
+    private class VideoTrouble(cause: IOException) : IOException(cause)
 
     private val net = MutableStateFlow(Net.NONE)
     private val session = MutableStateFlow(Session())
@@ -73,14 +88,14 @@ class CoverFinder(
 
     init {
         context.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = session.update { it.copy(failures = 0) }
+            override fun onAvailable(network: Network) = session.update { it.copy(failures = 0, skipped = emptySet(), videoFailures = 0) }
             override fun onLost(network: Network) { net.value = Net.NONE }
             override fun onCapabilitiesChanged(network: Network, c: NetworkCapabilities) {
                 net.value = if (c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) Net.FREE else Net.METERED
             }
         })
         val turns = combine(library.store.state, settings.state, net, session, importer.progress) { data, s, net, session, import ->
-            val todo = data.tracks.filter { it.wantsCover && it.id !in session.skipped }
+            val todo = data.tracks.filter { it.wantsLook && it.id !in session.skipped }
             val phase = when {
                 !s.autoCovers -> CoverPhase.OFF
                 todo.isEmpty() || import?.running == true -> CoverPhase.IDLE
@@ -97,17 +112,35 @@ class CoverFinder(
             while (true) {
                 val track = turns.first { it != null }!!
                 try {
-                    val file = find(track)
+                    val answer = find(track)
+                    val file = answer.cover
                     session.update { it.copy(failures = 0) }
-                    library.change(track.id) { if (!it.wantsCover) it else if (file != null) it.withCover(file) else it.copy(coverSearch = SEARCH) }
+                    library.change(track.id) {
+                        if (!it.wantsLook) return@change it
+                        val named = answer.names?.let { n -> it.copy(title = n.title, artist = n.artist) } ?: it
+                        (if (file != null) named.withCover(file) else named).copy(coverSearch = SEARCH)
+                    }
                     // A song that keeps the cover it had is neither news nor a miss.
                     flow.update { if (file != null) it.copy(found = it.found + 1) else if (track.lacksCover) it.copy(missed = it.missed + 1) else it }
                     delay(PAUSE_MS)
+                } catch (e: VideoTrouble) {
+                    // Only this song has to wait. The rest may well be on YouTube Music.
+                    session.update { it.copy(failures = 0, videoFailures = it.videoFailures + 1, skipped = it.skipped + track.id) }
+                    delay(PAUSE_MS)
                 } catch (e: IOException) {
-                    // An empty page can be a song nobody uploaded, or YouTube turning Lucy away. Try others before giving up.
-                    session.update { it.copy(failures = it.failures + 1, skipped = if (e is NoVideosException) it.skipped + track.id else it.skipped) }
+                    // Go on to the next song, so that one bad answer cannot hold up all the others.
+                    session.update { it.copy(failures = it.failures + 1, skipped = it.skipped + track.id) }
                     delay(PAUSE_MS * 3)
                 }
+            }
+        }
+        scope.launch {
+            var wait = RETRY_MS
+            flow.map { it.phase }.distinctUntilChanged().collectLatest { phase ->
+                if (phase != CoverPhase.TROUBLE) return@collectLatest
+                delay(wait)
+                wait = min(wait * 2, 8 * RETRY_MS)
+                session.update { it.copy(failures = 0, skipped = emptySet(), videoFailures = 0) }
             }
         }
     }
@@ -136,22 +169,28 @@ class CoverFinder(
         }
     }
 
-    /** The saved cover's file name, or null when nothing is clearly this song. */
-    private suspend fun find(track: Track): String? {
-        val name = coverName(track)
-        if (name != null) {
-            val song = try {
-                pickCover(catalog.songs(name, track.duration), name, track.duration, track.album)
-            } catch (e: HttpException) {
-                // Slow down when told to. Any other refusal still leaves the ordinary videos to try.
-                if (e.status == 429 || !track.lacksCover) throw e else null
-            }
-            song?.art?.let { return saveArt(it) }
+    /** What YouTube knows about a file. Nothing at all when no song is clearly this one. */
+    private suspend fun find(track: Track): Answer {
+        val song = try {
+            findSong(track) { catalog.songs(it, track.duration) }
+        } catch (e: HttpException) {
+            // Slow down when told to. Any other refusal still leaves the ordinary videos to try.
+            if (e.status == 429 || !track.lacksCover) throw e else null
         }
-        if (!track.lacksCover) return null
+        val names = song?.let { rightNames(track, it) }
+        if (!track.coverIsOpen) return Answer(null, names)
+        val cover = song?.art?.let { saveArt(it) } ?: if (track.lacksCover) try { findVideo(track) } catch (e: IOException) { throw VideoTrouble(e) } else null
+        return Answer(cover, names)
+    }
+
+    private suspend fun findVideo(track: Track): String? {
         val linked = library.store.value.links.firstOrNull { it.matchedTrackId == track.id && it.tombstone == null }?.videoId
         for (id in listOfNotNull(videoIdInName(track.fileName), linked)) save(id)?.let { return it }
-        if (name == null) return null
+        val name = coverName(track) ?: return null
+        if (session.value.videoFailures >= MAX_FAILURES) throw IOException("YouTube is not answering")
+        // Most files without tags were made from a video that is still there under the same name.
+        val upload = try { pickUpload(catalog.videos(uploadName(track), track.duration, limit = 20, spareKey = true), track) } catch (_: NoVideosException) { null }
+        upload?.let { return save(it.videoId) }
         val video = pickCover(catalog.videos(name, track.duration, limit = 20, spareKey = true), name, track.duration) ?: return null
         return save(video.videoId)
     }
@@ -205,6 +244,7 @@ class CoverFinder(
         private const val MAX_FAILURES = 3
         /** A breather between songs, so a big library does not look like an attack. */
         private const val PAUSE_MS = 1_500L
+        private const val RETRY_MS = 5 * 60_000L
         private const val PLACEHOLDER = 120
         private val SIZES = listOf("maxresdefault", "sddefault", "hqdefault", "mqdefault")
         private fun address(videoId: String, size: String) = "https://i.ytimg.com/vi/$videoId/$size.jpg"

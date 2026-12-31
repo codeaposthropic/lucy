@@ -58,7 +58,7 @@ fun matchTrack(want: SongName, tracks: List<Track>): Track? =
         t to title * 0.65 + (if (want.artist.isEmpty()) 0.5 else similarity(want.artist, t.artist)) * 0.35
     }.filter { it.second >= 0.6 }.maxByOrNull { it.second }?.first
 
-private val SURPRISES = listOf("live", "cover", "karaoke", "remix", "sped up", "slowed", "reaction", "instrumental", "8d", "nightcore")
+private val SURPRISES = listOf("live", "cover", "karaoke", "remix", "sped up", "slowed", "reaction", "instrumental", "8d", "nightcore", "jhankar", "lofi", "lo fi")
 
 private fun has(text: String, word: String) = Regex("\\b$word\\b", I).containsMatchIn(text)
 

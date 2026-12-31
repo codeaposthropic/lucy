@@ -147,4 +147,33 @@ class TextTest {
         assertEquals("a", pickCover(listOf(single, album), SongName("Band", "Song"), 200.0, "Big Album")?.videoId); assertEquals("s", pickCover(listOf(single, album), SongName("Band", "Song"), 200.0)?.videoId)
         assertTrue("\"query\":\"a \\\"b\\\"\"" in YouTubeMusic.request("a \"b\""))
     }
+
+    @Test fun `finds the song in a file named after a video`() {
+        fun rip(artist: String, title: String, name: String, seconds: Double) = file(title, artist, seconds).copy(fileName = "$name.mp3")
+        val stem = "Mere Mehboob Mere Sanam - 4K HDR Video  Udit Narayan, Alka Yagnik  Shahrukh Khan, Juhi Chawla"
+        val swapped = rip("Mere Mehboob Mere Sanam", "4K HDR Video  Udit Narayan, Alka Yagnik  Shahrukh Khan, Juhi Chawla", stem, 327.0)
+        val film = VideoCandidate("film", "Mere Mehboob Mere Sanam", "Udit Narayan, Alka Yagnik", 420, "art", "Meri Kalam Se"); val cover = VideoCandidate("cover", "Mere mehboob mere sanam", "Zeeshans", 217, "art")
+        assertEquals("film", pickByName(listOf(cover, film), swapped)?.videoId)
+        assertEquals("film", pickByName(listOf(film), swapped.copy(artist = "Unknown artist", title = "Mere Mehboob Mere Sanam 4K HDR Video Udit Narayan Alka Yagnik", fileName = null))?.videoId)
+        assertNull(pickByName(listOf(cover), swapped))
+        assertTrue(coverQueries(swapped).none { "4K" in it }, coverQueries(swapped).toString())
+        // Another song by the same singer whose title is only part of the name.
+        assertNull(pickByName(listOf(VideoCandidate("x", "Shape", "Ed Sheeran", 230, "art"), VideoCandidate("y", "Ed Sheeran", "Ed Sheeran", 234, "art")), rip("Ed Sheeran", "Shape of You", "Ed Sheeran - Shape of You", 234.0)))
+        assertEquals(emptyList(), coverQueries(rip("Unknown artist", "AUD-20240101-WA0003", "AUD-20240101-WA0003", 60.0)))
+        val upload = VideoCandidate("up", "Mere Mehboob Mere Sanam - 4K HDR Video | Udit Narayan, Alka Yagnik | Shahrukh Khan, Juhi Chawla", "x", 327)
+        assertEquals("up", pickUpload(listOf(film, upload), swapped)?.videoId); assertNull(pickUpload(listOf(upload.copy(duration = 340)), swapped))
+    }
+
+    @Test fun `puts swapped names right`() {
+        fun song(title: String, artist: String) = VideoCandidate("v", title, artist, 180, "art")
+        val mai = song("Banjaara Mai Tera", "Banjaare & Roni")
+        assertEquals(SongName("Banjaare & Roni", "Banjaara Mai Tera"), rightNames(file("Banjaare (Official Video)", "Banjaara Mai Tera", 178.0), mai))
+        assertEquals("Mere Mehboob Mere Sanam", rightNames(file("4K HDR Video Udit Narayan, Alka Yagnik", "Mere Mehboob Mere Sanam", 327.0), song("Mere Mehboob Mere Sanam", "Udit Narayan, Alka Yagnik"))?.title)
+        assertEquals(SongName("Swaroop Raj Acharya", "Bal Garera"), rightNames(file("Bal Garera by Swaroop Raj Acharya", "Unknown artist", 396.0), song("Bal Garera", "Swaroop Raj Acharya")))
+        // Right already, or no proof of who sings it.
+        assertNull(rightNames(file("back to friends (official audio)", "sombr", 200.0), song("back to friends", "sombr")))
+        assertNull(rightNames(file("Banjaara Mai Tera", "Banjaare", 178.0), mai))
+        assertNull(rightNames(file("Banjaara Mai Tera", "Unknown artist", 178.0), mai))
+        assertNull(rightNames(file("Baby", "Baby", 178.0), song("Baby", "Baby")))
+    }
 }
