@@ -217,8 +217,11 @@ object YouTubeMusic {
         """{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20261215.01.00","hl":"en"}},"videoId":${JsonPrimitive(videoId)},"isAudioOnly":true}"""
 
     /** The website only gets the words. The times come with the answer meant for phones. */
-    fun lyricsRequest(page: String) =
-        """{"context":{"client":{"clientName":"ANDROID_MUSIC","clientVersion":"7.21.50","hl":"en"}},"browseId":${JsonPrimitive(page)}}"""
+    fun lyricsRequest(page: String, visitor: String? = null) =
+        """{"context":{"client":{"clientName":"ANDROID_MUSIC","clientVersion":"7.21.50","hl":"en"${visitor?.let { ""","visitorData":${JsonPrimitive(it)}""" }.orEmpty()}}},"browseId":${JsonPrimitive(page)}}"""
+
+    /** YouTube's own name for an anonymous visitor. The same visitor keeps getting the same kind of answers. */
+    fun parseVisitor(body: String): String? = JSON.parseToJsonElement(body).at("responseContext", "visitorData").str()
 
     /** Null when the song has no lyrics tab. */
     fun parseLyricsPage(body: String): String? = first(JSON.parseToJsonElement(body)) { o -> o["browseEndpoint"].at("browseId").str()?.takeIf { it.startsWith("MPLY") } }

@@ -37,6 +37,8 @@ data class Settings(
     val onlyDownloads: Boolean = false,
     /** Fetch lyrics ahead of time for the songs on this phone. */
     val autoLyrics: Boolean = true,
+    /** Lyric corrections made before 1.9 were made up for a clock that was wrong after a jump. They are dropped once. */
+    val exactClock: Boolean = false,
     /** Per track lyric nudge in milliseconds. */
     val nudges: Map<String, Int> = emptyMap(),
     /** Per clip: where in the song it starts, learned from tapping a line. */

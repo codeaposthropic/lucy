@@ -17,12 +17,21 @@ class FilesTest {
     }
     private fun files() = dir.listFiles().orEmpty().filter { it.name.startsWith("tagged") && it.extension != "pcm" }.also { assertTrue(it.size >= 9, "run scripts/make-fixtures.sh first") }
 
-    @Test fun `knows an mp3 with a rough seek table`() {
-        fun frame(id: String) = byteArrayOf(-1, -5, 0x90.toByte(), 0) + ByteArray(32) + id.toByteArray() + ByteArray(400)
+    @Test fun `counts the frames of an mp3 whose bitrate varies`() {
+        // 44.1 kHz stereo: 128 kbit/s frames take 417 bytes, 320 kbit/s frames 1044.
+        fun frame(rate: Int, size: Int, tag: String = "") = byteArrayOf(-1, -5, (rate shl 4).toByte(), 0) + (ByteArray(32) + tag.toByteArray()).copyOf(size - 4)
+        val body = (List(1000) { frame(9, 417) } + List(1000) { frame(14, 1044) }).reduce { a, b -> a + b }
         fun src(b: ByteArray) = object : ByteSource { override val size = b.size.toLong(); override fun read(position: Long, length: Int) = b.copyOfRange(minOf(position.toInt(), b.size), minOf(position.toInt() + length, b.size)) }
-        val tag = "ID3".toByteArray() + byteArrayOf(4, 0, 0, 0, 0, 1, 2) + ByteArray(130)
-        assertTrue(TagReader.isVariableMp3(src(frame("Xing")))); assertTrue(TagReader.isVariableMp3(src(tag + frame("VBRI"))))
-        assertFalse(TagReader.isVariableMp3(src(tag + frame("Info")))); assertFalse(TagReader.isVariableMp3(src(ByteArray(0))))
+        fun time(frames: Long) = frames * 1152 * 1_000_000 / 44100
+        for ((start, bytes) in listOf(0 to body, 417 to frame(9, 417, "Xing") + body, 140 to "ID3".toByteArray() + byteArrayOf(4, 0, 0, 0, 0, 1, 2) + ByteArray(130) + body)) {
+            val index = assertNotNull(TagReader.indexMp3(src(bytes)))
+            assertEquals(time(2000), index.durationUs)
+            assertEquals(0L to start.toLong(), index.before(0))
+            val (t, at) = index.before(time(1500))
+            val frame = 1000 + (at - start - 417_000) / 1044
+            assertEquals(time(frame), t); assertTrue(time(1500) - t < 530_000); assertEquals(t, index.timeAt(at))
+        }
+        assertNull(TagReader.indexMp3(src(ByteArray(20000)))); assertNull(TagReader.indexMp3(src(ByteArray(0))))
     }
 
     @Test fun `every format gives its tags, cover and length`() {
