@@ -256,10 +256,11 @@ class TextTest {
 
     @Test fun `writes punjabi and urdu lyrics in hindi letters`() {
         for ((from, to) in listOf(
-            "ਦੱਸ ਪੁੱਤ ਤੇਰਾ head down ਕਾਸਤੋ" to "दस्स पुत्त तेरा head down कास्तो".replace("कास्तो", "कासतो"), "ਤੂੰ ਵੀ ਮੈਨੂੰ, ਰੱਖ" to "तूं वी मैनूं, रक्ख", "ਉਂਗਲ਼ਾਂ ਜ਼ੇਹਰ ਸ਼ਾਮ" to "उंगलां ज़ेहर शाम",
+            "ਦੱਸ ਪੁੱਤ ਤੇਰਾ head down ਕਾਸਤੋ" to "दस्स पुत्त तेरा head down कासतो", "ਤੂੰ ਵੀ ਮੈਨੂੰ, ਰੱਖ" to "तूं वी मैनूं, रक्ख", "ਉਂਗਲ਼ਾਂ ਜ਼ੇਹਰ ਸ਼ਾਮ" to "उंगलां ज़ेहर शाम",
             "ગોતી લો તમે" to "गोती लो तमे",
             "قسمت میں میری چین سے جینا لکھ دے" to "क़िस्मत में मेरी चैन से जीना लिख दे", "عشقِ من، کیا؟" to "इश्क़-ए मन, क्या?", "ایسے کیسے، میری جاناں؟" to "ऐसे कैसे, मेरी जानां?",
-            "سرکار بھروسا آواز" to "सरकार भरोसा आवाज़",
+            "آواز ٹھنڈی، ٹوٹے گا" to "आवाज़ ठंडी, टूटेगा", "میں نے دل میں رکھا" to "मैंने दिल में रखा",
+            "جادو کیا؟" to "जादू किया?", "تیرے پیار 'چ" to "तेरे प्यार 'च",
         )) assertEquals(java.text.Normalizer.normalize(to, java.text.Normalizer.Form.NFC), java.text.Normalizer.normalize(toDevanagari(from), java.text.Normalizer.Form.NFC))
         fun l(t: String) = Lyrics(true, listOf(LyricLine(1.0, t)), "x", 9.0)
         // Only the letters change. Arabic songs, Nepali, English and Korean stay as they are.
@@ -270,9 +271,5 @@ class TextTest {
     @Test fun `prefers lyrics in known letters among those that fit`() {
         val body = """[{"duration":200,"syncedLyrics":"[00:01.00]میں ہے"},{"duration":201,"syncedLyrics":"[00:01.00]Main hai"},{"duration":240,"syncedLyrics":"[00:01.00]far"}]"""
         assertEquals("Main hai", LrcLib.parseSearch(body, 200.0)!!.lines[0].text)
-    }
-
-    @Test fun tmpDump() {
-        val f = java.io.File("/tmp/urdu.txt"); if (f.exists()) java.io.File("/tmp/deva.txt").writeText(f.readLines().joinToString("\n") { it + "   =>   " + toDevanagari(it) })
     }
 }
