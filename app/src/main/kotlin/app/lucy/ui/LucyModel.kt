@@ -495,6 +495,13 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
             )
         }
     }
+    /** A sound made while its earphones were not connected learns their name the first time it is picked for them. */
+    fun chooseProfile(p: DeviceProfile) {
+        val out = app.output.current
+        if (p.id.startsWith("own-") && p.device == null && out.profileId != "speaker")
+            app.settings.update { s -> s.copy(profiles = s.profiles.map { if (it.id == p.id) it.copy(device = out.name, latencyMs = if (it.latencyMs > 0) it.latencyMs else s.profiles.firstOrNull { k -> k.id == out.profileId }?.latencyMs ?: 0) else if (it.device == out.name) it.copy(device = null) else it }) }
+        app.useProfile(p.id)
+    }
     fun deleteProfile(id: String) {
         app.settings.update { s -> s.copy(profiles = s.profiles.filter { it.id != id }) }
         app.useProfile(app.profileFor(app.output.current))

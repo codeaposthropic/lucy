@@ -36,12 +36,33 @@ fun splitArtistTitle(title: String, channel: String = ""): SongName {
     return SongName(parts.groupValues[1].trim(), parts.groupValues[2].trim().trim('"', '“', '”'))
 }
 
-fun normalise(s: String): String = fold(s.replace(Regex("""\b(feat|ft|featuring)\b.*$""", I), ""))
+private val FEATURING = Regex("""\b(feat|ft|featuring)\b.*$""", I)
+fun normalise(s: String): String = fold(s.replace(FEATURING, ""))
 
-/** Lower case, no accents or punctuation, one space between words. */
-fun fold(s: String): String =
-    Normalizer.normalize(s, Normalizer.Form.NFKD).replace(Regex("\\p{InCombiningDiacriticalMarks}"), "").lowercase()
-        .replace("&", " and ").replace(Regex("['’]"), "").replace(Regex("[^\\p{L}\\p{N}\\p{M}]+"), " ").trim()
+/** Lower case, no accents or punctuation, one space between words. Written out by hand, because it runs for every song on every search. */
+fun fold(s: String): String {
+    val plain = if (s.all { it.code < 128 }) s else Normalizer.normalize(s, Normalizer.Form.NFKD)
+    val out = StringBuilder(plain.length + 8)
+    var gap = false
+    var i = 0
+    while (i < plain.length) {
+        val c = plain.codePointAt(i)
+        i += Character.charCount(c)
+        when {
+            // An accent. The vowel signs of Hindi and Nepali are marks too, but there they are half of the word.
+            c in 0x300..0x36F || c == '\''.code || c == '’'.code -> {}
+            c == '&'.code -> { if (out.isNotEmpty()) out.append(' '); out.append("and"); gap = true }
+            isWord(c) -> { if (gap && out.isNotEmpty()) out.append(' '); gap = false; out.appendCodePoint(c) }
+            else -> gap = true
+        }
+    }
+    return out.toString().lowercase()
+}
+
+private fun isWord(c: Int) = Character.isLetter(c) || when (Character.getType(c).toByte()) {
+    Character.DECIMAL_DIGIT_NUMBER, Character.LETTER_NUMBER, Character.OTHER_NUMBER, Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK -> true
+    else -> false
+}
 
 /** Word overlap, 0 to 1. */
 fun similarity(a: String, b: String): Double {

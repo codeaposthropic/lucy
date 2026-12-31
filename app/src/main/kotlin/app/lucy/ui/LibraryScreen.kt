@@ -47,13 +47,13 @@ import app.lucy.core.groupGenres
 import app.lucy.core.TrackKind
 import app.lucy.core.byLetter
 import app.lucy.core.filterTracks
-import app.lucy.core.formatTime
 import app.lucy.core.isFull
 import app.lucy.core.groupAlbums
 import app.lucy.core.toM3u8
 import app.lucy.data.Importer
 import app.lucy.data.Pin
 import app.lucy.data.PinKind
+import kotlin.math.roundToInt
 
 @Composable
 fun AddMusicButtons() {
@@ -248,7 +248,7 @@ private fun ListActions(tracks: List<Track>, modifier: Modifier = Modifier) {
         QuietButton("Shuffle", R.drawable.ic_shuffle) { model.shufflePlay(tracks) }
         IconAction(R.drawable.ic_square_check_big, "Select songs", if (model.picked != null) accent else Ink.soft, 19.dp, enabled = tracks.isNotEmpty()) { model.pickAll(tracks) }
         Spacer(Modifier.weight(1f))
-        Column(horizontalAlignment = Alignment.End) { Label("${tracks.size}", Type.mono, Ink.soft); Label(formatTime(tracks.sumOf { it.duration }), Type.mono, Ink.faint) }
+        Column(horizontalAlignment = Alignment.End) { Label("${tracks.size}", Type.mono, Ink.soft); Label((tracks.sumOf { it.duration } / 60).roundToInt().let { if (it < 60) "${it}m" else "${it / 60}h" }, Type.mono, Ink.faint) }
     }
 }
 

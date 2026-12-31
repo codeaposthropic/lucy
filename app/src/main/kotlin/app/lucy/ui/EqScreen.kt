@@ -162,7 +162,7 @@ private fun PresetTools() {
     else Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (s.profile.eq != null) {
             QuietButton("Save as preset", R.drawable.ic_plus) { naming = true }
-            QuietButton("Undo changes", R.drawable.ic_refresh_cw) { model.usePreset(s.profile.presetId) }
+            QuietButton("Undo", R.drawable.ic_refresh_cw) { model.usePreset(s.profile.presetId) }
         } else if (custom != null) QuietButton("Delete ${custom.name}", R.drawable.ic_trash_2) { model.deletePreset(custom.id) }
     }
 }

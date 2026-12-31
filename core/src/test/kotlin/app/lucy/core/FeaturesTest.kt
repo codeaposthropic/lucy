@@ -141,4 +141,13 @@ class FeaturesTest {
         val lost = song(1).copy(uri = null)
         assertTrue(lost.isMissing && !lost.isFull)
     }
+
+    @Test fun `folding keeps Hindi and Nepali words apart`() {
+        assertEquals("beyonce and jay z dont stop 2", fold("  Beyoncé & JAY-Z: Don’t Stop! (2)"))
+        assertEquals("simon and garfunkel", fold("Simon&Garfunkel"))
+        assertEquals("मेरो", fold("मेरो!"))
+        assertTrue(fold("मेरो") != fold("मरो"))
+        assertEquals("", fold(" - "))
+        assertEquals("and", fold("&"))
+    }
 }

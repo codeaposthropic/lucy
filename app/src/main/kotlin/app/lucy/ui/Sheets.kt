@@ -220,11 +220,11 @@ private fun Devices() {
     }
     for (p in s.profiles) {
         val on = p.id == s.activeProfile
-        Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).background(if (on) Ink.raised else Ink.surface).clickable(role = Role.RadioButton) { model.app.useProfile(p.id) }.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).background(if (on) Ink.raised else Ink.surface).clickable(role = Role.RadioButton) { model.chooseProfile(p) }.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Glyph(profileIcon(p.id), if (on) accent else Ink.soft, 20.dp)
             Column(Modifier.weight(1f).padding(start = 16.dp)) {
                 Label(p.name, Type.row, if (on) accent else Ink.text)
-                Label("${s.preset(p.presetId).name}${if (p.eq != null) ", edited" else ""}  ·  ${p.hint}", Type.small, Ink.faint)
+                Label(listOfNotNull(s.preset(p.presetId).name.takeIf { it != p.name }, "Edited".takeIf { p.eq != null }, p.hint).joinToString("  ·  "), Type.small, Ink.faint)
             }
             Label("${p.latencyMs} ms", Type.mono, Ink.soft)
             if (p.id.startsWith("own-")) IconAction(R.drawable.ic_trash_2, "Delete ${p.name}", Ink.faint, 18.dp) { model.deleteProfile(p.id) }

@@ -211,6 +211,7 @@ fun FindEarphones() {
     Column(Modifier.padding(horizontal = 20.dp)) {
         Field(query, "Model, like Galaxy Buds2 or HD 600", icon = R.drawable.ic_search) { query = it }
         if (query.isNotBlank() && all != null && found.isEmpty()) Label("Nobody has published a measurement of that one, so Lucy won't pretend to have it. Tune it by ear instead: five short questions while your music plays.", Type.body, Ink.soft, Modifier.padding(top = 14.dp), lines = 6)
+        else if (query.isNotBlank() && all == null) Label("Reading the list…", Type.body, Ink.faint, Modifier.padding(top = 14.dp))
         else if (query.isBlank()) Label("Many local and newer earbuds were never measured. Those you can tune by ear.", Type.body, Ink.soft, Modifier.padding(top = 14.dp), lines = 3)
         QuietButton("Tune by ear", R.drawable.ic_ear, Modifier.padding(vertical = 14.dp)) { model.sheet = Sheet.Tune }
     }
