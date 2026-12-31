@@ -36,10 +36,12 @@ fun splitArtistTitle(title: String, channel: String = ""): SongName {
     return SongName(parts.groupValues[1].trim(), parts.groupValues[2].trim().trim('"', '“', '”'))
 }
 
-fun normalise(s: String): String =
+fun normalise(s: String): String = fold(s.replace(Regex("""\b(feat|ft|featuring)\b.*$""", I), ""))
+
+/** Lower case, no accents or punctuation, one space between words. */
+fun fold(s: String): String =
     Normalizer.normalize(s, Normalizer.Form.NFKD).replace(Regex("\\p{M}"), "").lowercase()
-        .replace("&", " and ").replace(Regex("""\b(feat|ft|featuring)\b.*$"""), "")
-        .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        .replace("&", " and ").replace(Regex("['’]"), "").replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
 
 /** Word overlap, 0 to 1. */
 fun similarity(a: String, b: String): Double {
@@ -58,9 +60,13 @@ fun matchTrack(want: SongName, tracks: List<Track>): Track? =
 
 private val SURPRISES = listOf("live", "cover", "karaoke", "remix", "sped up", "slowed", "reaction", "instrumental", "8d", "nightcore")
 
+private fun has(text: String, word: String) = Regex("\\b$word\\b", I).containsMatchIn(text)
+
+/** True for a live, cover or slowed version nobody asked for. */
+fun hasSurprise(title: String, wanted: String) = SURPRISES.any { has(title, it) && !has(wanted, it) }
+
 /** Full-song upload first: right length, artist or Topic channel, no live or cover surprises. */
 fun rankCandidates(list: List<VideoCandidate>, want: SongName, duration: Double?): List<VideoCandidate> {
-    fun has(text: String, word: String) = Regex("\\b$word\\b", I).containsMatchIn(text)
     return list.withIndex().sortedByDescending { (i, c) ->
         var s = similarity(cleanTitle(c.title), "${want.artist} ${want.title}") * 2 + similarity(cleanChannel(c.channel), want.artist) * 1.5
         if (c.channel.endsWith("- Topic")) s += 0.8

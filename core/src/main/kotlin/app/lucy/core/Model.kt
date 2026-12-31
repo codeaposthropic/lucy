@@ -41,6 +41,8 @@ data class Track(
     /** File name inside the app's cover folder. */
     val coverFile: String? = null,
     val coverUrl: String? = null,
+    /** YouTube was searched and had no clear match, so it is not asked again by itself. */
+    val coverTried: Boolean = false,
     /** 30 second clip of a catalogue track. */
     val previewUrl: String? = null,
     /** Full song from the free catalogue. */

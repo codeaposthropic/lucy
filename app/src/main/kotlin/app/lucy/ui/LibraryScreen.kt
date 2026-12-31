@@ -103,6 +103,7 @@ private fun LibraryRoot(padding: PaddingValues) {
             }
         }
         item { ImportCard(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp)) }
+        item { CoverCard(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp)) }
         if (data.tracks.isEmpty() && data.playlists.isEmpty()) {
             item { Empty("No music here yet", "Import a folder, or save songs from Discover.", R.drawable.ic_library) { AddMusicButtons() } }
             return@LazyColumn
