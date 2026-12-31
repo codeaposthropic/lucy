@@ -79,7 +79,7 @@ object Audius {
  */
 object Archive {
     const val BASE = "https://archive.org"
-    private const val WHERE = "mediatype:audio AND collection:netlabels AND licenseurl:*creativecommons.org* AND NOT access-restricted-item:true"
+    private const val WHERE = "mediatype:audio AND collection:netlabels AND format:\"VBR MP3\" AND licenseurl:*creativecommons.org* AND NOT access-restricted-item:true"
 
     /** The query for the search page. Words are quoted, so nothing typed can act as an operator. */
     fun query(term: String?, subject: String?): String {
@@ -105,12 +105,14 @@ object Archive {
         return all.groupBy { f -> (f.at("original").str() ?: f.at("name").str()!!).substringBeforeLast('.').removeSuffix("_vbr").removeSuffix("_64kb") }.values.mapNotNull { same ->
             val f = same.maxBy { rank(it.at("format").str()) }
             val name = f.at("name").str()!!
-            val duration = seconds(f.at("length").str()) ?: return@mapNotNull null
+            // Radio shows and whole mixes are not songs.
+            val duration = seconds(f.at("length").str())?.takeIf { it <= 20 * 60 } ?: return@mapNotNull null
             val about = same.firstOrNull { it.at("title").str() != null } ?: f
+            val artist = about.at("artist").str()?.trim()?.ifEmpty { null } ?: about.at("creator").str()?.trim()?.ifEmpty { null } ?: by
             Track(
                 id = "ia-$id-${Integer.toHexString(name.hashCode())}", kind = TrackKind.REMOTE,
-                title = about.at("title").str()?.trim()?.ifEmpty { null } ?: titleOf(name),
-                artist = about.at("artist").str()?.trim()?.ifEmpty { null } ?: about.at("creator").str()?.trim()?.ifEmpty { null } ?: by,
+                title = clean(about.at("title").str()?.trim()?.ifEmpty { null } ?: name.substringAfterLast('/').substringBeforeLast('.').replace('_', ' '), artist),
+                artist = artist,
                 album = album,
                 trackNo = about.at("track").str()?.substringBefore('/')?.trim()?.toIntOrNull(),
                 year = (first(meta.at("date")) ?: first(meta.at("year")))?.let { Regex("\\d{4}").find(it)?.value?.toInt() },
@@ -143,7 +145,11 @@ object Archive {
     /** "245.31" or "4:05". */
     private fun seconds(s: String?): Double? = (s?.toDoubleOrNull() ?: YouTube.parseClock(s)?.toDouble())?.takeIf { it > 0 }
 
-    private fun titleOf(name: String) = name.substringAfterLast('/').substringBeforeLast('.').replace('_', ' ').replace(Regex("""^\d{1,3}[ .-]+(?=\S)"""), "").trim()
+    /** Drops the track number and the artist that many labels put in front: "01 - Band - Song", "1-19 - Song", "01.Song". "24 Hours" stays. */
+    private fun clean(title: String, artist: String): String {
+        val name = title.replace(Regex("""^(\d{1,2}[-.])?(0\d[ ._-]+|\d{1,3}(\.| *[-_]) *)(?=\S)"""), "").trim()
+        return (if (artist.isNotEmpty() && name.startsWith("$artist - ", ignoreCase = true)) name.drop(artist.length + 3).trim() else name).ifEmpty { title }
+    }
 
     private fun path(name: String) = name.split('/').joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
 }

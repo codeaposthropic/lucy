@@ -103,6 +103,8 @@ class TextTest {
         assertTrue(t.all { it.downloadable && it.isFull }); assertEquals(2, t.map { it.id }.toSet().size)
         for (body in listOf(item("https://example.com/all-rights-reserved"), item("https://evil.com/?creativecommons.org/licenses/by/3.0/"), item(cc, ""","access-restricted-item":"true""""), "[]", "{}")) assertEquals(emptyList(), Archive.parseItem(body))
         assertTrue(Archive.query("a OR b) \"", null).endsWith("""AND "a" AND "OR" AND "b"""")); assertTrue(Archive.query(null, "hip hop").endsWith("""AND subject:"hip hop""""))
+        fun title(t: String) = Archive.parseItem("""{"metadata":{"identifier":"i","creator":"Band","licenseurl":"$cc"},"files":[{"name":"a.mp3","length":"9","title":"$t"},{"name":"show.mp3","length":"7200"}]}""").single().title
+        for ((raw, want) in listOf("01 - Band - Song" to "Song", "1-19 - Song" to "Song", "1.01 - Song" to "Song", "01.Song" to "Song", "01 Song" to "Song", "24 Hours" to "24 Hours", "1999" to "1999", "7" to "7")) assertEquals(want, title(raw))
         assertEquals(listOf("x", "y"), Archive.parseSearch("""{"response":{"docs":[{"identifier":"x"},{"identifier":"y"}]}}"""))
         assertEquals("Second", Archive.mix(listOf(t), "second")[0].title); assertEquals(1, Archive.mix(listOf(t), null, each = 1).size)
     }
