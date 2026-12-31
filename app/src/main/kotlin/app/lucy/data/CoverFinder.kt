@@ -9,7 +9,9 @@ import android.net.NetworkCapabilities
 import app.lucy.core.Track
 import app.lucy.core.VideoCandidate
 import app.lucy.core.TrackKind
+import app.lucy.core.cleanTitle
 import app.lucy.core.coverName
+import app.lucy.core.fold
 import app.lucy.core.findSong
 import app.lucy.core.pickCover
 import app.lucy.core.pickUpload
@@ -76,10 +78,12 @@ class CoverFinder(
     private val settings: JsonStore<Settings>, importer: Importer, private val scope: CoroutineScope,
 ) {
     private enum class Net { NONE, METERED, FREE }
-    private data class Session(val paused: Boolean = false, val failures: Int = 0, val skipped: Set<String> = emptySet(), val videoFailures: Int = 0)
+    private data class Session(val paused: Boolean = false, val failures: Int = 0, val skipped: Set<String> = emptySet(), val videoFailures: Int = 0, val later: Set<String> = emptySet())
     private class Answer(val cover: String?, val names: SongName?)
     /** YouTube's ordinary search refused. YouTube Music may still be answering. */
     private class VideoTrouble(cause: IOException) : IOException(cause)
+    /** YouTube Music does not have it. The slow search through ordinary videos waits until every song had its first turn. */
+    private class NeedsVideo : IOException()
 
     private val net = MutableStateFlow(Net.NONE)
     private val session = MutableStateFlow(Session())
@@ -95,7 +99,7 @@ class CoverFinder(
             }
         })
         val turns = combine(library.store.state, settings.state, net, session, importer.progress) { data, s, net, session, import ->
-            val todo = data.tracks.filter { it.wantsLook && it.id !in session.skipped }
+            val todo = inOrder(data.tracks, session)
             val phase = when {
                 !s.autoCovers -> CoverPhase.OFF
                 todo.isEmpty() || import?.running == true -> CoverPhase.IDLE
@@ -123,6 +127,9 @@ class CoverFinder(
                     // A song that keeps the cover it had is neither news nor a miss.
                     flow.update { if (file != null) it.copy(found = it.found + 1) else if (track.lacksCover) it.copy(missed = it.missed + 1) else it }
                     delay(PAUSE_MS)
+                } catch (e: NeedsVideo) {
+                    session.update { it.copy(failures = 0, later = it.later + track.id) }
+                    delay(PAUSE_MS)
                 } catch (e: VideoTrouble) {
                     // Only this song has to wait. The rest may well be on YouTube Music.
                     session.update { it.copy(failures = 0, videoFailures = it.videoFailures + 1, skipped = it.skipped + track.id) }
@@ -143,6 +150,14 @@ class CoverFinder(
                 session.update { it.copy(failures = 0, skipped = emptySet(), videoFailures = 0) }
             }
         }
+    }
+
+    /** Songs that look wrong in the library come first: no cover, no artist, or one title under several artists, which is often the singer's name. */
+    private fun inOrder(tracks: List<Track>, session: Session): List<Track> {
+        val todo = tracks.filter { it.wantsLook && it.id !in session.skipped }
+        if (todo.size < 2) return todo
+        val shared = tracks.filter { it.kind == TrackKind.LOCAL }.groupBy { fold(cleanTitle(it.title)) }.filterValues { same -> same.distinctBy { fold(it.artist) }.size > 1 }.values.flatten().mapTo(HashSet()) { it.id }
+        return todo.sortedBy { if (it.id in session.later) 2 else if (it.lacksCover || it.id in shared || fold(it.artist) == "unknown artist") 0 else 1 }
     }
 
     private fun show(phase: CoverPhase, todo: List<Track>) = flow.update { s ->
@@ -179,7 +194,7 @@ class CoverFinder(
         }
         val names = song?.let { rightNames(track, it) }
         if (!track.coverIsOpen) return Answer(null, names)
-        val cover = song?.art?.let { saveArt(it) } ?: if (track.lacksCover) try { findVideo(track) } catch (e: IOException) { throw VideoTrouble(e) } else null
+        val cover = song?.art?.let { saveArt(it) } ?: if (!track.lacksCover) null else if (track.id !in session.value.later) throw NeedsVideo() else try { findVideo(track) } catch (e: IOException) { throw VideoTrouble(e) }
         return Answer(cover, names)
     }
 
