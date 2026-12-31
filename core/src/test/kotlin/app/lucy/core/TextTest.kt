@@ -89,6 +89,24 @@ class TextTest {
         assertEquals("https://api.audius.co/v1/tracks/D7KyD/stream", t[0].streamUrl); assertTrue(t[0].isFull)
     }
 
+    @Test fun `internet archive gives only songs that may be kept`() {
+        fun item(licence: String, extra: String = "") = """{"metadata":{"identifier":"label-01","title":"Album","creator":["Band","Label"],"date":"2009-03-01","licenseurl":"$licence"$extra},"files":[
+          {"name":"02 Second #2.mp3","source":"original","format":"VBR MP3","length":"3:05","title":"Second","track":"2/2"},
+          {"name":"01_first.flac","source":"original","format":"Flac","length":"61.5","title":"First"},
+          {"name":"01_first_64kb.mp3","source":"derivative","original":"01_first.flac","format":"64Kbps MP3","length":"61.5"},
+          {"name":"01_first.mp3","source":"derivative","original":"01_first.flac","format":"VBR MP3","length":"61.5","title":"First","artist":"Guest","track":"1"},
+          {"name":"secret.mp3","format":"VBR MP3","length":"10","private":"true"},{"name":"broken.mp3","format":"VBR MP3"},{"name":"cover.jpg","format":"JPEG"}]}"""
+        val cc = "http://creativecommons.org/licenses/by-nc-nd/3.0/"
+        val t = Archive.parseItem(item(cc))
+        assertEquals(listOf("First", "Second"), t.map { it.title }); assertEquals(listOf("Guest", "Band"), t.map { it.artist }); assertEquals(listOf(61.5, 185.0), t.map { it.duration })
+        assertEquals("https://archive.org/download/label-01/02%20Second%20%232.mp3", t[1].streamUrl); assertEquals(2009, t[0].year)
+        assertTrue(t.all { it.downloadable && it.isFull }); assertEquals(2, t.map { it.id }.toSet().size)
+        for (body in listOf(item("https://example.com/all-rights-reserved"), item("https://evil.com/?creativecommons.org/licenses/by/3.0/"), item(cc, ""","access-restricted-item":"true""""), "[]", "{}")) assertEquals(emptyList(), Archive.parseItem(body))
+        assertTrue(Archive.query("a OR b) \"", null).endsWith("""AND "a" AND "OR" AND "b"""")); assertTrue(Archive.query(null, "hip hop").endsWith("""AND subject:"hip hop""""))
+        assertEquals(listOf("x", "y"), Archive.parseSearch("""{"response":{"docs":[{"identifier":"x"},{"identifier":"y"}]}}"""))
+        assertEquals("Second", Archive.mix(listOf(t), "second")[0].title); assertEquals(1, Archive.mix(listOf(t), null, each = 1).size)
+    }
+
     @Test fun `service responses`() {
         val it = ITunes.parse("""{"results":[{"trackId":5,"trackName":"T","artistName":"A","collectionName":"C","trackTimeMillis":200000,"artworkUrl100":"https://is1-ssl.mzstatic.com/image/x/source/100x100bb.jpg","previewUrl":"https://p/a.m4a","releaseDate":"2001-02-03T00:00:00Z"},{"trackId":6,"trackName":"no preview"}]}""")
         assertEquals("https://is1-ssl.mzstatic.com/image/x/source/600x600bb.jpg", it.single().coverUrl); assertEquals(200.0, it.single().duration)

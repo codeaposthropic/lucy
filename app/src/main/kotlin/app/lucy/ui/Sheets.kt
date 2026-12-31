@@ -45,6 +45,7 @@ import app.lucy.core.Track
 import app.lucy.core.TrackKind
 import app.lucy.core.coverName
 import app.lucy.core.isFull
+import app.lucy.core.net.Archive
 import app.lucy.data.CoverFinder
 import app.lucy.data.withCover
 import kotlinx.coroutines.delay
@@ -81,6 +82,15 @@ private fun Action(icon: Int, text: String, note: String? = null, onClick: () ->
     }
 }
 
+/** A fact, not a button. */
+@Composable
+private fun CantSave(why: String) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Glyph(R.drawable.ic_wifi_off, Ink.faint, 20.dp)
+        Column(Modifier.padding(start = 16.dp)) { Label("Can't be saved offline", Type.row, Ink.soft); Label(why, Type.small, Ink.faint, lines = 2) }
+    }
+}
+
 @Composable
 private fun TrackMenu(sheet: Sheet.TrackMenu) {
     val model = LocalModel.current
@@ -98,14 +108,15 @@ private fun TrackMenu(sheet: Sheet.TrackMenu) {
     }
     if (t.kind == TrackKind.REMOTE && !saved) Action(R.drawable.ic_library, "Save to library") { model.library.save(t); close(); model.app.message("Saved") }
     Action(if (t.liked) R.drawable.ic_heart_filled else R.drawable.ic_heart, if (t.liked) "Unlike" else "Like") { model.library.toggleLike(t); close() }
-    if (t.kind != TrackKind.DEMO) Action(R.drawable.ic_folder_plus, "Add to playlist") { close(Sheet.AddTo(listOf(t))) }
-    if (sheet.playlistId != null) Action(R.drawable.ic_x, "Remove from this playlist") { model.library.removeFrom(sheet.playlistId, t.id); close() }
+    // Saving comes before playlists: a playlist only remembers a song, it does not make it play offline.
     if (t.streamUrl != null) {
         if (t.uri != null) Action(R.drawable.ic_trash_2, "Remove download") { model.app.downloads.removeCopy(t); close() }
-        else if (t.downloadable) Action(R.drawable.ic_download, "Download to library", "With cover and lyrics. The artist allows it.") { model.app.downloads.start(t); close() }
-        else Action(R.drawable.ic_wifi_off, "Can't be downloaded", "The artist only allows streaming") { close() }
-        t.pageUrl?.let { url -> Action(R.drawable.ic_external_link, "Open on Audius") { close(); model.view(url) } }
-    }
+        else if (t.downloadable) Action(R.drawable.ic_download, "Download to library", "Plays offline, with cover and lyrics. The artist allows it.") { model.app.downloads.start(t); close() }
+        else CantSave("The artist only allows streaming, so it needs internet, also in a playlist.")
+    } else if (t.kind == TrackKind.REMOTE) CantSave("The full song is only on YouTube, so it needs internet, also in a playlist.")
+    if (t.kind != TrackKind.DEMO) Action(R.drawable.ic_folder_plus, "Add to playlist") { close(Sheet.AddTo(listOf(t))) }
+    if (sheet.playlistId != null) Action(R.drawable.ic_x, "Remove from this playlist") { model.library.removeFrom(sheet.playlistId, t.id); close() }
+    if (t.streamUrl != null) t.pageUrl?.let { url -> Action(R.drawable.ic_external_link, if (url.startsWith(Archive.BASE)) "Open on Internet Archive" else "Open on Audius") { close(); model.view(url) } }
     if (t.previewUrl != null) Action(R.drawable.ic_sliders_vertical, "EQ 30s", "A clip through your EQ, works in the background") { close(); model.playClip(t) }
     if (t.kind != TrackKind.DEMO) {
         Action(R.drawable.ic_monitor_play, "Full song on YouTube", "In Lucy, with synced lyrics. Pauses when the screen is off.") { close(); model.playVideo(t) }

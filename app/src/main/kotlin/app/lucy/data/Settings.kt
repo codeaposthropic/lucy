@@ -28,6 +28,8 @@ data class Settings(
     /** Look up covers on YouTube for files that have none. */
     val autoCovers: Boolean = true,
     val coversOnMobile: Boolean = false,
+    /** Discover shows only songs that can be saved for offline. */
+    val onlyDownloads: Boolean = false,
     /** Per track lyric nudge in milliseconds. */
     val nudges: Map<String, Int> = emptyMap(),
     /** Per clip: where in the song it starts, learned from tapping a line. */
