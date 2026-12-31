@@ -25,6 +25,10 @@ data class Settings(
     val playOverOthers: Boolean = true,
     val lockScreenLyrics: Boolean = true,
     val youtubeKey: String = "",
+    /** Add songs by themselves when they appear on the phone. */
+    val autoAdd: Boolean = true,
+    /** The question for the audio permission was waved away. */
+    val autoAddAsked: Boolean = false,
     /** Look up covers on YouTube for files that have none. */
     val autoCovers: Boolean = true,
     /** Covers and lyrics both follow this one. */

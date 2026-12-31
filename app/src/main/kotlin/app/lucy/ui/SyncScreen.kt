@@ -114,6 +114,7 @@ fun SyncScreen(padding: PaddingValues) {
         }
         if (data.links.isNotEmpty()) item { SectionTitle("Linked songs") }
         items(data.links, key = { it.videoId }) { LinkRow(it, data.tracks) }
+        item { NewSongsSettings() }
         item { CoverSettings() }
         item { LyricSettings() }
         item { TransferDemo(data.links) }
