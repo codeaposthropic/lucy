@@ -73,6 +73,81 @@ object Audius {
     }
 }
 
+/**
+ * The Internet Archive's netlabels: albums their labels gave away under Creative Commons.
+ * Only that collection is read, because anyone may upload to the open ones and claim a licence.
+ */
+object Archive {
+    const val BASE = "https://archive.org"
+    private const val WHERE = "mediatype:audio AND collection:netlabels AND licenseurl:*creativecommons.org* AND NOT access-restricted-item:true"
+
+    /** The query for the search page. Words are quoted, so nothing typed can act as an operator. */
+    fun query(term: String?, subject: String?): String {
+        val words = term.orEmpty().split(Regex("""[^\p{L}\p{N}\p{M}]+""")).filter { it.isNotEmpty() }.map { "\"$it\"" }
+        return (listOf(WHERE) + words + listOfNotNull(subject?.let { "subject:\"$it\"" })).joinToString(" AND ")
+    }
+
+    fun parseSearch(body: String): List<String> = JSON.parseToJsonElement(body).at("response", "docs").arr().orEmpty().mapNotNull { it.at("identifier").str() }
+
+    /** Creative Commons licences and public domain marks. Every one of them allows a personal copy. */
+    fun mayKeep(licence: String?) = licence != null && Regex("""https?://(www\.)?creativecommons\.org/(licenses|publicdomain)/.+""", RegexOption.IGNORE_CASE).matches(licence.trim())
+
+    /** The MP3s of one album. Empty when the album or a file may not be kept. */
+    fun parseItem(body: String): List<Track> {
+        val root = JSON.parseToJsonElement(body)
+        val meta = root.at("metadata")
+        val id = meta.at("identifier").str() ?: return emptyList()
+        if (!mayKeep(first(meta.at("licenseurl"))) || first(meta.at("access-restricted-item")) == "true") return emptyList()
+        val album = first(meta.at("title")).orEmpty().trim()
+        val by = first(meta.at("creator")).orEmpty().trim()
+        val all = root.at("files").arr().orEmpty().filter { f -> f.at("private").str() != "true" && f.at("name").str()?.endsWith(".mp3", ignoreCase = true) == true }
+        // The same song is often there in several qualities. A copy names the file it was made from.
+        return all.groupBy { f -> (f.at("original").str() ?: f.at("name").str()!!).substringBeforeLast('.').removeSuffix("_vbr").removeSuffix("_64kb") }.values.mapNotNull { same ->
+            val f = same.maxBy { rank(it.at("format").str()) }
+            val name = f.at("name").str()!!
+            val duration = seconds(f.at("length").str()) ?: return@mapNotNull null
+            val about = same.firstOrNull { it.at("title").str() != null } ?: f
+            Track(
+                id = "ia-$id-${Integer.toHexString(name.hashCode())}", kind = TrackKind.REMOTE,
+                title = about.at("title").str()?.trim()?.ifEmpty { null } ?: titleOf(name),
+                artist = about.at("artist").str()?.trim()?.ifEmpty { null } ?: about.at("creator").str()?.trim()?.ifEmpty { null } ?: by,
+                album = album,
+                trackNo = about.at("track").str()?.substringBefore('/')?.trim()?.toIntOrNull(),
+                year = (first(meta.at("date")) ?: first(meta.at("year")))?.let { Regex("\\d{4}").find(it)?.value?.toInt() },
+                duration = duration, codec = "MP3",
+                coverUrl = "$BASE/services/img/$id",
+                streamUrl = "$BASE/download/$id/${path(name)}",
+                downloadable = true, pageUrl = "$BASE/details/$id",
+            )
+        }.sortedBy { it.trackNo ?: Int.MAX_VALUE }
+    }
+
+    /**
+     * One list from several albums. For a search, songs that match by name come first. Without one,
+     * at most [each] songs per album, so a long album does not fill the list.
+     */
+    fun mix(albums: List<List<Track>>, term: String?, each: Int = 3, limit: Int = 40): List<Track> {
+        val words = term.orEmpty().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val songs = if (words.isEmpty()) albums.flatMap { it.take(each) } else {
+            fun hits(text: String) = words.count { it in text.lowercase() }
+            albums.flatten().sortedByDescending { t -> hits(t.title) * 2 + hits(t.artist) * 2 + hits(t.album) }
+        }
+        return songs.distinctBy { it.id }.take(limit)
+    }
+
+    /** A field is a string, or a list when it was filled in more than once. */
+    private fun first(e: JsonElement?) = e.str() ?: e.arr()?.firstOrNull().str()
+
+    private fun rank(format: String?) = when { format == null -> 0; "64Kbps" in format -> 1; "128Kbps" in format -> 2; "VBR" in format -> 3; else -> 4 }
+
+    /** "245.31" or "4:05". */
+    private fun seconds(s: String?): Double? = (s?.toDoubleOrNull() ?: YouTube.parseClock(s)?.toDouble())?.takeIf { it > 0 }
+
+    private fun titleOf(name: String) = name.substringAfterLast('/').substringBeforeLast('.').replace('_', ' ').replace(Regex("""^\d{1,3}[ .-]+(?=\S)"""), "").trim()
+
+    private fun path(name: String) = name.split('/').joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+}
+
 object LrcLib {
     fun parseOne(body: String): Lyrics? = lyrics(JSON.parseToJsonElement(body))
 

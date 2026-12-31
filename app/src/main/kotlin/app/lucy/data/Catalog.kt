@@ -4,11 +4,15 @@ import app.lucy.core.Lookup
 import app.lucy.core.SongName
 import app.lucy.core.Track
 import app.lucy.core.VideoCandidate
+import app.lucy.core.net.Archive
 import app.lucy.core.net.Audius
 import app.lucy.core.net.ITunes
 import app.lucy.core.net.YouTube
 import app.lucy.core.net.YouTubeMusic
 import app.lucy.core.rankCandidates
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -41,6 +45,18 @@ class Catalog(private val youtubeKey: () -> String) {
 
     suspend fun freeTrending(genre: String?): List<Track> = cached("t:$genre", 30) {
         Audius.parse(Http.text("${Audius.BASE}/tracks/trending?limit=40&time=week" + (genre?.let { "&genre=${Http.enc(it)}" } ?: "")))
+    }
+
+    /** Songs that may be kept, from the Internet Archive. [subject] is one of its tags. */
+    suspend fun archive(term: String?, subject: String?): List<Track> = cached("ia:$term:$subject", 60) {
+        val sort = if (term == null) "&sort[]=week+desc" else ""
+        val ids = Archive.parseSearch(Http.text("${Archive.BASE}/advancedsearch.php?output=json&rows=12&fl[]=identifier$sort&q=${Http.enc(Archive.query(term, subject))}"))
+        // The search knows albums, the songs are in each album's own description. One bad album must not hide the rest.
+        val albums = coroutineScope {
+            ids.map { id -> async { runCatching { Archive.parseItem(Http.text("${Archive.BASE}/metadata/${Http.enc(id)}")) } } }.awaitAll()
+        }
+        if (albums.isNotEmpty() && albums.all { it.isFailure }) throw albums.first().exceptionOrNull() as? IOException ?: IOException("The Internet Archive did not answer")
+        Archive.mix(albums.map { it.getOrDefault(emptyList()) }, term)
     }
 
     /**
