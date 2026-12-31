@@ -64,6 +64,11 @@ data class Track(
     val hasLyrics: Boolean = false,
     /** Which generation of the lyrics search has dealt with this song; see LyricsFinder. */
     val lyricSearch: Int = 0,
+    /** Folder the file is in, like "Music/Old". Null when nobody looked yet, empty when it is unknown. */
+    val folder: String? = null,
+    /** Tempo in beats per minute, and when the first beat falls in seconds. 0 means there is no steady beat. */
+    val bpm: Float? = null,
+    val beat: Float = 0f,
 )
 
 @Serializable
@@ -76,7 +81,10 @@ data class LyricLine(val time: Double, val text: String)
 data class Lyrics(val synced: Boolean, val lines: List<LyricLine>, val source: String, val duration: Double? = null)
 
 @Serializable
-data class EqSettings(val bands: List<Float>, val bass: Float = 0f, val air: Float = 0f) {
+data class EqPoint(val hz: Float, val gain: Float, val q: Float = 1f)
+
+@Serializable
+data class EqSettings(val bands: List<Float>, val bass: Float = 0f, val air: Float = 0f, /** Free filters on top of the ten bands. */ val points: List<EqPoint> = emptyList()) {
     companion object {
         val FLAT = EqSettings(List(10) { 0f })
     }
@@ -97,10 +105,15 @@ data class DeviceProfile(
     /** Null while the profile uses its preset untouched. */
     val eq: EqSettings? = null,
     val latencyMs: Int = 0,
+    /** Name of the headphones this profile was made for. It is used by itself when they connect. */
+    val device: String? = null,
 )
 
 /** True when the whole song can play through Lucy's own engine, in the background and with the EQ. */
-val Track.isFull get() = uri != null || streamUrl != null || kind != TrackKind.REMOTE
+val Track.isFull get() = uri != null || streamUrl != null || kind == TrackKind.DEMO
+
+/** A song from a restored backup whose file has not turned up on this phone. */
+val Track.isMissing get() = kind == TrackKind.LOCAL && uri == null
 
 data class VideoCandidate(val videoId: String, val title: String, val channel: String, val duration: Int,
     /** Square album art, for songs from YouTube Music. */

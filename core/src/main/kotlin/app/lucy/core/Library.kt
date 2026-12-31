@@ -44,8 +44,16 @@ enum class LibraryFilter(val label: String) { ALL("All"), LOSSLESS("Lossless"), 
 
 val Track.isHiRes get() = lossless && (bitDepth ?: 0) >= 24
 
+private val folded = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+/** Without accents and punctuation, so "beyonce" finds "Beyoncé". Remembered, because a search asks for every song at each letter typed. */
+private fun searchable(s: String): String {
+    if (folded.size > 20_000) folded.clear()
+    return folded.getOrPut(s) { fold(s).ifEmpty { s.lowercase() } }
+}
+
 fun filterTracks(tracks: List<Track>, filter: LibraryFilter, query: String): List<Track> {
-    val words = query.lowercase().split(' ').filter { it.isNotBlank() }
+    val words = searchable(query).split(' ').filter { it.isNotBlank() }
     return tracks.filter { t ->
         when (filter) {
             LibraryFilter.ALL -> true
@@ -54,7 +62,7 @@ fun filterTracks(tracks: List<Track>, filter: LibraryFilter, query: String): Lis
             LibraryFilter.LIKED -> t.liked
             LibraryFilter.DOWNLOADED -> t.kind == TrackKind.REMOTE && t.uri != null
             LibraryFilter.HIRES -> t.isHiRes
-        } && (words.isEmpty() || "${t.title} ${t.artist} ${t.album} ${t.genre.orEmpty()} ${t.codec}".lowercase().let { text -> words.all { it in text } })
+        } && (words.isEmpty() || searchable("${t.title} ${t.artist} ${t.album} ${t.genre.orEmpty()} ${t.codec}").let { text -> words.all { it in text } })
     }
 }
 
@@ -66,7 +74,7 @@ fun toM3u8(playlist: Playlist, lookup: (String) -> Track?): String = buildString
     fun line(s: String) = s.replace(Regex("[\r\n]+"), " ")
     append("#EXTM3U\n#PLAYLIST:${line(playlist.name)}\n")
     for (t in playlist.trackIds.mapNotNull(lookup)) {
-        val location = t.fileName ?: t.previewUrl ?: continue
+        val location = t.fileName ?: t.streamUrl ?: t.previewUrl ?: continue
         append("#EXTINF:${if (t.duration > 0) t.duration.roundToInt() else -1},${line("${t.artist} - ${t.title}")}\n${line(location)}\n")
     }
 }

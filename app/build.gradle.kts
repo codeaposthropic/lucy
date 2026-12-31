@@ -18,8 +18,8 @@ android {
         applicationId = "app.lucy"
         minSdk = 26
         targetSdk = 36
-        versionCode = System.getenv("LUCY_BUILD")?.toIntOrNull() ?: 14
-        versionName = "1.12"
+        versionCode = System.getenv("LUCY_BUILD")?.toIntOrNull() ?: 15
+        versionName = "1.13"
     }
     signingConfigs {
         if (signing != null) create("own") {
@@ -56,6 +56,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.media3:media3-exoplayer:1.11.2")
     implementation("androidx.media3:media3-session:1.11.2")
+    implementation("androidx.media3:media3-cast:1.11.2")
     implementation("io.coil-kt.coil3:coil-compose:3.7.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
