@@ -37,6 +37,7 @@ import app.lucy.R
 import app.lucy.core.Lyrics
 import app.lucy.core.needsLiningUp
 import app.lucy.core.activeLine
+import app.lucy.core.romanise
 import app.lucy.core.dsp.volumeToGain
 import app.lucy.core.sameAlbum
 import app.lucy.data.QueueState
@@ -342,7 +343,7 @@ class PlaybackService : MediaLibraryService() {
         val item = p.currentMediaItem ?: return
         val clip = item.mediaId.startsWith(AudioBus.CLIP)
         val track = app.library.find(item.mediaId.removePrefix(AudioBus.CLIP)) ?: return
-        val text = lyrics?.lines?.getOrNull(line)?.text.orEmpty().let { if (app.settings.value.latinLyrics) app.lucy.core.romanise(it) else it }
+        val text = lyrics?.lines?.getOrNull(line)?.text.orEmpty().let { if (app.settings.value.latinLyrics) romanise(it) else it }
         shownLine = line
         val base = metadata(app.library, track, clip)
         val meta = if (text.isEmpty()) base else base.buildUpon().setTitle(text).setArtist("${track.title} · ${track.artist}").build()

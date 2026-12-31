@@ -156,7 +156,7 @@ private fun LibraryRoot(padding: PaddingValues) {
             when (view) {
                 View.SONGS -> {
                     item { Choices(listOf(LibraryFilter.ALL, LibraryFilter.LOSSLESS, LibraryFilter.IMPORTED, LibraryFilter.DOWNLOADED, LibraryFilter.LIKED), filter, { it.label }, Modifier.padding(top = 8.dp, end = side)) { filter = it } }
-                    item { ListActions(shown) }
+                    item { ListActions(shown, Modifier.padding(end = side)) }
                     if (shown.isEmpty()) item { Label("No songs match.", Type.body, Ink.soft, Modifier.padding(20.dp)) }
                     items(shown, key = { it.id }) { t -> TrackRow(t, now.track?.id == t.id, Modifier.padding(end = side)) { model.play(t, shown) } }
                 }
@@ -248,7 +248,7 @@ private fun ListActions(tracks: List<Track>, modifier: Modifier = Modifier) {
         QuietButton("Shuffle", R.drawable.ic_shuffle) { model.shufflePlay(tracks) }
         IconAction(R.drawable.ic_square_check_big, "Select songs", if (model.picked != null) accent else Ink.soft, 19.dp, enabled = tracks.isNotEmpty()) { model.pickAll(tracks) }
         Spacer(Modifier.weight(1f))
-        Label("${tracks.size}  ${formatTime(tracks.sumOf { it.duration })}", Type.mono, Ink.faint)
+        Column(horizontalAlignment = Alignment.End) { Label("${tracks.size}", Type.mono, Ink.soft); Label(formatTime(tracks.sumOf { it.duration }), Type.mono, Ink.faint) }
     }
 }
 

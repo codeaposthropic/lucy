@@ -156,7 +156,7 @@ private fun ListeningCard(modifier: Modifier) {
         Glyph(if (recap) R.drawable.ic_sparkles else R.drawable.ic_chart_column, accent)
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Label(if (recap) "Your $year in music" else "Your listening", Type.row)
-            Label(if (minutes == 0) "Top songs and artists, counted on this phone" else "${spell(minutes)} this month", Type.small, Ink.soft)
+            Label(if (minutes == 0) "Top songs and artists, counted on this phone" else "${spell(minutes)} this month", Type.small, Ink.soft, lines = 2)
         }
         Glyph(R.drawable.ic_chevron_right, Ink.faint, 18.dp)
     }

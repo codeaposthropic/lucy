@@ -93,7 +93,7 @@ data class SavedQueues(val list: List<SavedQueue> = emptyList()) {
     /** The same songs again replace their older entry. Only the newest few that nobody chose to keep stay. */
     fun with(q: SavedQueue): SavedQueues {
         val same = list.firstOrNull { it.mediaIds.toSet() == q.mediaIds.toSet() }
-        val all = listOf(q.copy(kept = same?.kept == true)) + list.filter { it !== same }
+        val all = listOf(q.copy(kept = q.kept || same?.kept == true)) + list.filter { it !== same }
         val loose = all.filter { !it.kept }.take(MAX).mapTo(HashSet()) { it.id }
         return SavedQueues(all.filter { it.kept || it.id in loose })
     }

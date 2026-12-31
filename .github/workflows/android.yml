@@ -28,8 +28,8 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -yq ffmpeg
           sh scripts/make-fixtures.sh /tmp/fixtures
-      - name: Test the audio engine, tag reader and lyrics
-        run: ./gradlew :core:test -Dfixtures=/tmp/fixtures
+      - name: Test the audio engine, library, backup and lyrics
+        run: ./gradlew :core:test :app:testDebugUnitTest -Dfixtures=/tmp/fixtures
       # Without the two secrets the APK gets a throwaway key: it installs, but not on top of an earlier build.
       - name: Prepare the signing key
         id: key
