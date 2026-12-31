@@ -63,4 +63,5 @@ dependencies {
     implementation("com.google.android.gms:play-services-auth:22.0.0")
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.17")
 }

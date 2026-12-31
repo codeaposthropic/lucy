@@ -101,6 +101,9 @@ class Backup(
             file.inputStream().use { it.copyTo(zip) }
             zip.closeEntry()
         }
+        // Without this last entry a file that was only copied halfway would look whole.
+        zip.putNextEntry(ZipEntry(END))
+        zip.closeEntry()
     }
 
     suspend fun restore(source: Uri): Restored = withContext(Dispatchers.IO) {
@@ -115,9 +118,11 @@ class Backup(
         try {
             val texts = HashMap<String, String>()
             var total = 0L
+            var whole = false
             ZipInputStream(input).use { zip ->
                 for (e in generateSequence { zip.nextEntry }) {
                     val name = e.name
+                    if (name == END) whole = true
                     val folder = name.substringBefore('/', "")
                     val plain = name.substringAfter('/')
                     val limit = if (folder.isEmpty()) 100_000_000L else 20_000_000L
@@ -140,6 +145,7 @@ class Backup(
             fun <T> get(name: String, serializer: KSerializer<T>): T? = texts[name]?.let { AppJson.decodeFromString(serializer, it) }
             val info = get(INFO, BackupInfo.serializer()) ?: throw IOException("Not a backup of Lucy")
             if (info.format > FORMAT) throw NewerBackup()
+            if (!whole) throw IOException("The end is missing")
             val data = get(LIBRARY, LibraryData.serializer()) ?: throw IOException("Not a backup of Lucy")
             val set = get(SETTINGS, Settings.serializer())
             val heard = get(LISTENING, Listening.serializer())
@@ -169,6 +175,7 @@ class Backup(
 
     private companion object {
         const val FORMAT = 1
+        const val END = "end"
         const val INFO = "lucy.json"
         const val LIBRARY = "library.json"
         const val SETTINGS = "settings.json"
