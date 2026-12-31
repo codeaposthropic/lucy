@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import app.lucy.R
 import app.lucy.core.LibraryFilter
 import app.lucy.core.Track
+import app.lucy.core.byLetter
 import app.lucy.core.filterTracks
 import app.lucy.core.formatTime
 import app.lucy.core.groupAlbums
@@ -93,56 +94,65 @@ private fun LibraryRoot(padding: PaddingValues) {
     var view by rememberSaveable { mutableStateOf(View.SONGS) }
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
     var query by rememberSaveable { mutableStateOf("") }
-    val shown = remember(data.tracks, filter, query) { filterTracks(data.tracks, filter, query).sortedWith(compareBy(app.lucy.core.NATURAL) { it.title }) }
+    val songs = remember(data.tracks, filter, query) { byLetter(filterTracks(data.tracks, filter, query)) }
+    val shown = songs.tracks
+    val list = rememberLazyListState()
+    // A list that fits on a screen or two has nothing to jump through.
+    val letters = view == View.SONGS && shown.size >= 15
+    val side = if (letters) LetterBarWidth - 4.dp else 0.dp
     val albums = remember(data.tracks, query) { groupAlbums(filterTracks(data.tracks, LibraryFilter.ALL, query)) }
-    LazyColumn(contentPadding = padding, modifier = Modifier.fillMaxSize()) {
-        item {
-            Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Label("Library", Type.hero, modifier = Modifier.weight(1f))
-                IconAction(R.drawable.ic_plus, "Add music", accent) { model.sheet = Sheet.AddMusic }
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
+            item {
+                Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Label("Library", Type.hero, modifier = Modifier.weight(1f))
+                    IconAction(R.drawable.ic_plus, "Add music", accent) { model.sheet = Sheet.AddMusic }
+                }
             }
-        }
-        item { ImportCard(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp)) }
-        item { CoverCard(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp)) }
-        if (data.tracks.isEmpty() && data.playlists.isEmpty()) {
-            item { Empty("No music here yet", "Import a folder, or save songs from Discover.", R.drawable.ic_library) { AddMusicButtons() } }
-            return@LazyColumn
-        }
-        item {
-            Field(query, "Search your library", Modifier.padding(horizontal = 20.dp), R.drawable.ic_search) { query = it }
-            Choices(View.entries, view, { it.label }, Modifier.padding(top = 12.dp)) { view = it }
-        }
-        when (view) {
-            View.SONGS -> {
-                item { Choices(listOf(LibraryFilter.ALL, LibraryFilter.LOSSLESS, LibraryFilter.IMPORTED, LibraryFilter.DOWNLOADED, LibraryFilter.LIKED), filter, { it.label }, Modifier.padding(top = 8.dp)) { filter = it } }
-                item { ListActions(shown) }
-                if (shown.isEmpty()) item { Label("No songs match.", Type.body, Ink.soft, Modifier.padding(20.dp)) }
-                items(shown, key = { it.id }) { t -> TrackRow(t, now.track?.id == t.id) { model.play(t, shown) } }
+            item { ImportCard(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp)) }
+            item { CoverCard(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp)) }
+            if (data.tracks.isEmpty() && data.playlists.isEmpty()) {
+                item { Empty("No music here yet", "Import a folder, or save songs from Discover.", R.drawable.ic_library) { AddMusicButtons() } }
+                return@LazyColumn
             }
-            View.ALBUMS -> {
-                item { Spacer(Modifier.height(10.dp)) }
-                items(albums, key = { it.key }) { a ->
-                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { model.open(a) }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Cover(a.tracks[0], Modifier.size(62.dp), 7.dp)
-                        Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                            Label(a.title, Type.row)
-                            Label(a.artist, Type.small, Ink.soft)
-                            Label("${a.tracks.size} songs${a.year?.let { "  $it" } ?: ""}", Type.mono, Ink.faint, Modifier.padding(top = 2.dp))
+            item {
+                Field(query, "Search your library", Modifier.padding(horizontal = 20.dp), R.drawable.ic_search) { query = it }
+                Choices(View.entries, view, { it.label }, Modifier.padding(top = 12.dp, end = side)) { view = it }
+            }
+            when (view) {
+                View.SONGS -> {
+                    item { Choices(listOf(LibraryFilter.ALL, LibraryFilter.LOSSLESS, LibraryFilter.IMPORTED, LibraryFilter.DOWNLOADED, LibraryFilter.LIKED), filter, { it.label }, Modifier.padding(top = 8.dp, end = side)) { filter = it } }
+                    item { ListActions(shown) }
+                    if (shown.isEmpty()) item { Label("No songs match.", Type.body, Ink.soft, Modifier.padding(20.dp)) }
+                    items(shown, key = { it.id }) { t -> TrackRow(t, now.track?.id == t.id, Modifier.padding(end = side)) { model.play(t, shown) } }
+                }
+                View.ALBUMS -> {
+                    item { Spacer(Modifier.height(10.dp)) }
+                    items(albums, key = { it.key }) { a ->
+                        Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { model.open(a) }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Cover(a.tracks[0], Modifier.size(62.dp), 7.dp)
+                            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                                Label(a.title, Type.row)
+                                Label(a.artist, Type.small, Ink.soft)
+                                Label("${a.tracks.size} songs${a.year?.let { "  $it" } ?: ""}", Type.mono, Ink.faint, Modifier.padding(top = 2.dp))
+                            }
+                        }
+                    }
+                }
+                View.PLAYLISTS -> {
+                    item { NewPlaylist(Modifier.padding(20.dp)) }
+                    items(data.playlists, key = { it.id }) { p ->
+                        Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { model.detail = Detail.OfPlaylist(p.id) }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val first = p.trackIds.firstNotNullOfOrNull(model.library::find)
+                            Cover(first, Modifier.size(52.dp), 7.dp)
+                            Column(Modifier.weight(1f).padding(start = 14.dp)) { Label(p.name, Type.row); Label("${p.trackIds.size} songs", Type.small, Ink.soft) }
                         }
                     }
                 }
             }
-            View.PLAYLISTS -> {
-                item { NewPlaylist(Modifier.padding(20.dp)) }
-                items(data.playlists, key = { it.id }) { p ->
-                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { model.detail = Detail.OfPlaylist(p.id) }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val first = p.trackIds.firstNotNullOfOrNull(model.library::find)
-                        Cover(first, Modifier.size(52.dp), 7.dp)
-                        Column(Modifier.weight(1f).padding(start = 14.dp)) { Label(p.name, Type.row); Label("${p.trackIds.size} songs", Type.small, Ink.soft) }
-                    }
-                }
-            }
         }
+        // Below the title row, so the bar never covers its button.
+        if (letters) LetterBar(songs, list, Modifier.align(Alignment.TopEnd).padding(top = padding.calculateTopPadding() + 64.dp, bottom = padding.calculateBottomPadding()))
     }
 }
 
