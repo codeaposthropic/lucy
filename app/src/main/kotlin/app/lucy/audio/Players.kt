@@ -25,6 +25,7 @@ import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.mp3.Mp3Extractor
 import app.lucy.core.Track
+import app.lucy.core.tags.Mp3Index
 import app.lucy.core.tags.TagReader
 import app.lucy.data.Library
 
@@ -45,15 +46,16 @@ class LucyRenderers(context: Context, private val bus: AudioBus) : DefaultRender
 
 fun buildPlayer(context: Context, bus: AudioBus): ExoPlayer {
     val extractors = object : ExtractorsFactory {
-        override fun createExtractors() = extractors(0)
+        override fun createExtractors() = extractors(null)
         override fun createExtractors(uri: Uri, headers: Map<String, List<String>>): Array<Extractor> {
-            // The seek table of such an MP3 can be seconds off, and then the clock and the lyrics are too. Counting frames is exact, but means reading the file up to there.
             val local = uri.scheme == "content" || uri.scheme == "file"
-            val exact = local && runCatching { FileSource(context, uri).use(TagReader::isVariableMp3) }.getOrDefault(false)
-            return extractors(if (exact) Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING else 0)
+            val index = if (local) runCatching { FileSource(context, uri).use { if (it.read(0, 3).let { b -> b.size == 3 && (b[0].toInt() == -1 || b.decodeToString() == "ID3") }) TagReader.indexMp3(it) else null } }.getOrNull() else null
+            return extractors(index)
         }
-        private fun extractors(mp3: Int): Array<Extractor> =
-            arrayOf(AiffExtractor(), *DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true).setMp3ExtractorFlags(mp3).createExtractors())
+        private fun extractors(index: Mp3Index?): Array<Extractor> {
+            val all = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true).createExtractors()
+            return arrayOf(AiffExtractor(), *all.map { if (index != null && it is Mp3Extractor) ExactMp3Extractor(it, index) else it }.toTypedArray())
+        }
     }
     val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setUserAgent("Lucy/1.0")
     return ExoPlayer.Builder(context, LucyRenderers(context, bus))

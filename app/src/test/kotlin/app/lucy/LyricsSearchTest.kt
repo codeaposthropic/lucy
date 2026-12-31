@@ -24,7 +24,7 @@ class LyricsSearchTest {
     private val calls = ArrayList<String>()
 
     private fun search(found: List<VideoCandidate> = listOf(song), lyrics: String? = timed, videos: List<VideoCandidate> = emptyList(), lrclib: (String) -> String = { throw HttpException(404) }) =
-        LyricsSearch({ found }, { videos }) { url, json ->
+        LyricsSearch({ found }, { videos }, { url, json ->
             calls += url
             when {
                 "/next" in url && "official" in json!! -> """{"browseEndpoint":{"browseId":"MPLYt_video"}}"""
@@ -34,7 +34,7 @@ class LyricsSearchTest {
                 "/search" in url && lrclib("") == "none" -> "[]"
                 else -> lrclib(url).let { if (it == "none") throw HttpException(404) else it }
             }
-        }
+        })
 
     @Test fun `a swapped name still gets its lyrics`() = runBlocking {
         val r = search().find(file)
@@ -81,6 +81,21 @@ class LyricsSearchTest {
         folder.deleteRecursively(); Unit
     }
 
+    @Test fun `stays the visitor who is given the times`() = runBlocking {
+        val visitors = ArrayList<String?>()
+        val store = File.createTempFile("visitor", null)
+        val get: suspend (String, String?) -> String = { url, json ->
+            if ("/next" in url) """{"browseEndpoint":{"browseId":"MPLYt_1"}}""" else if ("/browse" !in url) throw HttpException(404) else {
+                val lucky = "lucky" in json!! || visitors.size == 4
+                visitors += Regex("visitorData\":\"(\\w+)").find(json)?.groupValues?.get(1)
+                (if (lucky) timed else bare).replaceFirst("{", """{"responseContext":{"visitorData":"${if (lucky) "lucky" else "plain"}"},""")
+            }
+        }
+        repeat(2) { assertTrue(LyricsSearch({ listOf(song) }, { emptyList() }, get, store).find(file).lyrics!!.synced) }
+        assertEquals(listOf(null, null, null, null, null, "lucky"), visitors)
+        store.delete(); Unit
+    }
+
     @Test fun `tells no lyrics from no answer`() = runBlocking {
         assertNull(search(lyrics = null) { "none" }.find(file).lyrics)
         assertFailsWith<IOException> { search(lyrics = "<html>") { throw IOException("offline") }.find(file) }
@@ -90,7 +105,7 @@ class LyricsSearchTest {
 
     @Test fun `keeps lyrics for offline and replaces old bare words`() = runBlocking {
         val folder = Files.createTempDirectory("lyrics").toFile()
-        val offline = LyricsSearch({ throw IOException("offline") }, { emptyList() }) { _, _ -> throw IOException("offline") }
+        val offline = LyricsSearch({ throw IOException("offline") }, { emptyList() }, { _, _ -> throw IOException("offline") })
         File(folder, "f.lrc").writeText("Old words")
         assertEquals("Old words", LyricsRepo(folder, offline).find(file)!!.lines[0].text)
         assertTrue(LyricsRepo(folder, search()).find(file)!!.synced)

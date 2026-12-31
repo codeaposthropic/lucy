@@ -38,7 +38,7 @@ class LyricsRepo(
         val text = if (file.exists()) file.readText() else null
         val saved = text?.let(::parseSavedLrc)
         // Before 1.9 Lucy did not know that videos have lyrics of their own.
-        val doubtful = saved?.duration != null && track.duration > 0 && abs(saved.duration!! - track.duration) > 1.5 && STAMP !in text!!
+        val doubtful = saved?.duration != null && track.duration > 0 && abs(saved.duration!! - track.duration) > 1 && STAMP !in text!!
         // Before 1.6 Lucy only knew one source and kept bare words when their times were in doubt. Those deserve another look.
         if (saved != null && !doubtful && (saved.synced || saved.source != SAVED)) return saved
         val result = try {
