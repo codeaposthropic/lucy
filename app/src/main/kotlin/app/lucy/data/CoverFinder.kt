@@ -7,9 +7,11 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import app.lucy.core.Track
+import app.lucy.core.VideoCandidate
 import app.lucy.core.TrackKind
 import app.lucy.core.coverName
 import app.lucy.core.pickCover
+import app.lucy.core.net.YouTubeMusic
 import app.lucy.core.videoIdInName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import kotlin.math.min
 
 enum class CoverPhase { IDLE, LOOKING, NEEDS_WIFI, OFFLINE, TROUBLE, PAUSED, OFF }
@@ -37,9 +40,24 @@ data class CoverStatus(
 
 val Track.lacksCover get() = kind == TrackKind.LOCAL && coverFile == null && coverUrl == null
 
+/** Raise this when the search gets better, and every song without proper album art is looked up once more. */
+private const val SEARCH = 2
+private const val VIDEO = "yt-"
+private const val MUSIC = "ytm-"
+
+val Track.coverSearched get() = coverSearch >= SEARCH
+private val Track.wantsCover get() = kind == TrackKind.LOCAL && !coverSearched
+
+/** Puts a found cover on a song and remembers the one its file came with. */
+fun Track.withCover(file: String?, url: String? = null): Track {
+    val own = coverFile?.takeIf { !it.startsWith(VIDEO) && !it.startsWith(MUSIC) }
+    return copy(coverFile = file, coverUrl = url, coverSearch = SEARCH, ownCover = ownCover ?: own)
+}
+
 /**
- * Gives songs from the phone the thumbnail of their YouTube video. One song at a time, whenever there
- * is something to do and a connection to do it with. Files that bring their own cover are left alone.
+ * Gives songs from the phone their album cover from YouTube Music, or else their YouTube video's picture. One song at a time, whenever there
+ * is something to do and a connection to do it with. Covers that came with the file are replaced when
+ * YouTube Music has the song, and kept when it does not. Covers picked by hand are never touched.
  */
 class CoverFinder(
     private val context: Context, private val library: Library, private val catalog: Catalog,
@@ -62,7 +80,7 @@ class CoverFinder(
             }
         })
         val turns = combine(library.store.state, settings.state, net, session, importer.progress) { data, s, net, session, import ->
-            val todo = data.tracks.filter { it.lacksCover && !it.coverTried && it.id !in session.skipped }
+            val todo = data.tracks.filter { it.wantsCover && it.id !in session.skipped }
             val phase = when {
                 !s.autoCovers -> CoverPhase.OFF
                 todo.isEmpty() || import?.running == true -> CoverPhase.IDLE
@@ -81,8 +99,9 @@ class CoverFinder(
                 try {
                     val file = find(track)
                     session.update { it.copy(failures = 0) }
-                    library.change(track.id) { if (!it.lacksCover) it else if (file != null) it.copy(coverFile = file) else it.copy(coverTried = true) }
-                    flow.update { if (file != null) it.copy(found = it.found + 1) else it.copy(missed = it.missed + 1) }
+                    library.change(track.id) { if (!it.wantsCover) it else if (file != null) it.withCover(file) else it.copy(coverSearch = SEARCH) }
+                    // A song that keeps the cover it had is neither news nor a miss.
+                    flow.update { if (file != null) it.copy(found = it.found + 1) else if (track.lacksCover) it.copy(missed = it.missed + 1) else it }
                     delay(PAUSE_MS)
                 } catch (e: IOException) {
                     // An empty page can be a song nobody uploaded, or YouTube turning Lucy away. Try others before giving up.
@@ -106,28 +125,55 @@ class CoverFinder(
 
     fun lookAgain() {
         session.value = Session()
-        library.store.update { d -> d.copy(tracks = d.tracks.map { if (it.lacksCover && it.coverTried) it.copy(coverTried = false) else it }) }
+        library.store.update { d -> d.copy(tracks = d.tracks.map { if (it.lacksCover) it.copy(coverSearch = 0) else it }) }
     }
 
     /** A cover picked by hand. It replaces whatever the song had. */
-    fun use(track: Track, videoId: String, failed: () -> Unit) {
+    fun use(track: Track, videoId: String, art: String?, failed: () -> Unit) {
         scope.launch(Dispatchers.IO) {
-            val file = try { save(videoId) } catch (_: IOException) { null }
-            if (file == null) failed() else library.change(track.id) { it.copy(coverFile = file, coverUrl = null) }
+            val file = try { if (art != null) saveArt(art) else save(videoId) } catch (_: IOException) { null }
+            if (file == null) failed() else library.change(track.id) { it.withCover(file) }
         }
     }
 
-    /** The saved cover's file name, or null when no video is clearly this song. */
+    /** The saved cover's file name, or null when nothing is clearly this song. */
     private suspend fun find(track: Track): String? {
+        val name = coverName(track)
+        if (name != null) {
+            val song = try {
+                pickCover(catalog.songs(name, track.duration), name, track.duration, track.album)
+            } catch (e: HttpException) {
+                // Slow down when told to. Any other refusal still leaves the ordinary videos to try.
+                if (e.status == 429 || !track.lacksCover) throw e else null
+            }
+            song?.art?.let { return saveArt(it) }
+        }
+        if (!track.lacksCover) return null
         val linked = library.store.value.links.firstOrNull { it.matchedTrackId == track.id && it.tombstone == null }?.videoId
         for (id in listOfNotNull(videoIdInName(track.fileName), linked)) save(id)?.let { return it }
-        val name = coverName(track) ?: return null
+        if (name == null) return null
         val video = pickCover(catalog.videos(name, track.duration, limit = 20, spareKey = true), name, track.duration) ?: return null
         return save(video.videoId)
     }
 
+    /** Songs of one album share the address, so they share the file too. */
+    private suspend fun saveArt(url: String): String {
+        val target = File(library.covers, "$MUSIC${UUID.nameUUIDFromBytes(url.toByteArray())}.jpg")
+        if (target.exists()) return target.name
+        val raw = File(target.path + ".new")
+        try {
+            Http.download(url, raw) {}
+            val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(raw.path, size)
+            if (size.outWidth <= 0 || !raw.renameTo(target)) throw IOException("Could not store the cover")
+            return target.name
+        } finally {
+            raw.delete()
+        }
+    }
+
     private suspend fun save(videoId: String): String? {
-        val target = File(library.covers, "yt-$videoId.jpg")
+        val target = File(library.covers, "$VIDEO$videoId.jpg")
         if (target.exists()) return target.name
         val raw = File.createTempFile("cover", null, context.cacheDir)
         try {
@@ -163,6 +209,6 @@ class CoverFinder(
         private val SIZES = listOf("maxresdefault", "sddefault", "hqdefault", "mqdefault")
         private fun address(videoId: String, size: String) = "https://i.ytimg.com/vi/$videoId/$size.jpg"
         /** Small and without black bars, for choosing from. */
-        fun thumbnail(videoId: String) = address(videoId, "mqdefault")
+        fun preview(c: VideoCandidate) = c.art?.let { YouTubeMusic.sized(it, 240) } ?: address(c.videoId, "mqdefault")
     }
 }

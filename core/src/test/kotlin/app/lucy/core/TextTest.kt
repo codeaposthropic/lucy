@@ -135,4 +135,16 @@ class TextTest {
         // Without an artist the length has to agree.
         assertNull(pick(SongName("", "Song"), v("Someone - Song", "x", 220))); assertEquals("Someone - Song", pick(SongName("", "Song"), v("Someone - Song", "x", 203)))
     }
+
+    @Test fun `reads songs and album art from youtube music`() {
+        fun item(title: String, facts: String) = """{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"$title"},"thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://x/a=w60-h60-l90-rj"},{"url":"https://x/a=w120-h120-l90-rj"}]}}},
+          "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"$title"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[$facts]}}}]}}"""
+        val body = """{"contents":[${item("Song", """{"text":"Band"},{"text":" & "},{"text":"Guest"},{"text":" • "},{"text":"Album"},{"text":" • "},{"text":"3:21"}""")},${item("Artist page", """{"text":"Artist"}""")}]}"""
+        assertEquals(listOf(VideoCandidate("Song", "Song", "Band & Guest", 201, "https://x/a=w600-h600-l90-rj", "Album")), YouTubeMusic.parse(body))
+        assertEquals("Song", pickCover(YouTubeMusic.parse(body), SongName("Band", "Song"), 200.0)?.title)
+        // The file's own album beats a single that ranks higher.
+        val single = VideoCandidate("s", "Song", "Band", 200, "s", "Song"); val album = VideoCandidate("a", "Song", "Band", 203, "a", "Big Album (Deluxe)")
+        assertEquals("a", pickCover(listOf(single, album), SongName("Band", "Song"), 200.0, "Big Album")?.videoId); assertEquals("s", pickCover(listOf(single, album), SongName("Band", "Song"), 200.0)?.videoId)
+        assertTrue("\"query\":\"a \\\"b\\\"\"" in YouTubeMusic.request("a \"b\""))
+    }
 }
