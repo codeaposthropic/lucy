@@ -1,9 +1,11 @@
 package app.lucy.data
 
+import app.lucy.core.SpotifyTaste
 import app.lucy.core.Track
 import app.lucy.core.blend
 import app.lucy.core.net.Deezer
 import app.lucy.core.net.YouTubeAccount
+import app.lucy.core.normalise
 import app.lucy.core.seedArtists
 import app.lucy.core.similarity
 import kotlinx.coroutines.async
@@ -13,9 +15,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.IOException
 
-/** [picks] are new songs, [uploads] come from channels the owner follows, [liked] are their own likes. */
-data class ForYouSongs(val picks: List<Track>, val uploads: List<Track>, val liked: List<Track>) {
-    val isEmpty get() = picks.isEmpty() && uploads.isEmpty() && liked.isEmpty()
+/** [picks] are new songs, [uploads] come from channels the owner follows, [liked] are their own likes on YouTube, [spotify] a changing handful of those on Spotify. */
+data class ForYouSongs(val picks: List<Track>, val uploads: List<Track>, val liked: List<Track>, val spotify: List<Track> = emptyList()) {
+    val isEmpty get() = picks.isEmpty() && uploads.isEmpty() && liked.isEmpty() && spotify.isEmpty()
 }
 
 /**
@@ -24,11 +26,16 @@ data class ForYouSongs(val picks: List<Track>, val uploads: List<Track>, val lik
  * [get] fetches an address; the token is null for services that must not see it.
  */
 class ForYouLoader(private val get: suspend (url: String, token: String?) -> String) {
-    suspend fun load(token: String): ForYouSongs = coroutineScope {
-        val uploads = async { uploads(token) }
-        val liked = liked(token)
-        val picks = seedArtists(liked).map { async { similar(it) } }.awaitAll()
-        ForYouSongs(blend(picks, liked), uploads.await(), liked)
+    /** Without a [token] only the Spotify likes count. Disliked songs and artists never come up. */
+    suspend fun load(token: String?, spotify: SpotifyTaste = SpotifyTaste()): ForYouSongs = coroutineScope {
+        val banned = spotify.bannedArtists.mapTo(HashSet(), ::normalise)
+        val uploads = async { if (token == null) emptyList() else uploads(token, spotify.bannedTracks, banned) }
+        val liked = if (token == null) emptyList() else liked(token)
+        // The download has no dates, so a shuffle keeps the seeds and the shelf fresh.
+        val shuffled = spotify.liked.shuffled()
+        val seeds = (seedArtists(liked) + seedArtists(shuffled)).distinctBy(::normalise).filter { normalise(it) !in banned }
+        val picks = seeds.map { async { similar(it) } }.awaitAll()
+        ForYouSongs(blend(picks, liked + spotify.liked + spotify.bannedTracks, banned = banned), uploads.await(), liked, shuffled.take(30))
     }
 
     private suspend fun liked(token: String): List<Track> {
@@ -44,7 +51,7 @@ class ForYouLoader(private val get: suspend (url: String, token: String?) -> Str
     }
 
     /** The newest songs from followed channels, at most two each. Costs under 40 of the 10,000 daily quota units. */
-    private suspend fun uploads(token: String): List<Track> = coroutineScope {
+    private suspend fun uploads(token: String, skip: List<Track>, banned: Set<String>): List<Track> = coroutineScope {
         val channels = YouTubeAccount.parseSubscriptions(get("$API/subscriptions?part=snippet&mine=true&order=relevance&maxResults=30", token))
         if (channels.isEmpty()) return@coroutineScope emptyList()
         val lists = YouTubeAccount.parseUploadLists(get("$API/channels?part=contentDetails&maxResults=50&id=${channels.joinToString(",")}", token))
@@ -59,7 +66,7 @@ class ForYouLoader(private val get: suspend (url: String, token: String?) -> Str
             }
         }.awaitAll().flatten().sortedByDescending { it.second }.map { it.first }.distinct().take(100)
         val songs = newest.chunked(50).flatMap { ids -> YouTubeAccount.parseSongs(get("$API/videos?part=snippet,contentDetails,status&id=${ids.joinToString(",")}", token)).songs }.associateBy { it.id }
-        blend(listOf(newest.mapNotNull { songs["y$it"] }), emptyList(), perArtist = 2)
+        blend(listOf(newest.mapNotNull { songs["y$it"] }), skip, perArtist = 2, banned = banned)
     }
 
     /** One artist missing from Deezer, or Deezer being down, only makes the list shorter. */

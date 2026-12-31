@@ -1,5 +1,6 @@
 package app.lucy.core.net
 
+import app.lucy.core.SpotifyTaste
 import app.lucy.core.Track
 import app.lucy.core.TrackKind
 import app.lucy.core.splitArtistTitle
@@ -66,4 +67,22 @@ object Deezer {
             coverUrl = it.at("album", "cover_xl").str() ?: it.at("album", "cover_medium").str(),
         )
     }
+}
+
+/** YourLibrary.json from the data download that Spotify gives every user. A live connection is not an option: see docs/spotify.md. */
+object SpotifyExport {
+    const val FILE = "YourLibrary.json"
+
+    /** Null when this is some other file. */
+    fun parse(body: String): SpotifyTaste? {
+        val root = JSON.parseToJsonElement(body)
+        if (listOf("tracks", "bannedTracks", "bannedArtists").none { root.at(it).arr() != null }) return null
+        return SpotifyTaste(songs(root.at("tracks")), songs(root.at("bannedTracks")), root.at("bannedArtists").arr().orEmpty().mapNotNull { it.at("name").str() ?: it.at("artist").str() })
+    }
+
+    private fun songs(list: JsonElement?): List<Track> = list.arr().orEmpty().mapNotNull {
+        val title = it.at("track").str() ?: it.at("name").str() ?: return@mapNotNull null
+        val artist = it.at("artist").str() ?: return@mapNotNull null
+        Track("s" + (it.at("uri").str()?.substringAfterLast(':') ?: "$artist|$title"), TrackKind.REMOTE, title, artist, it.at("album").str().orEmpty())
+    }.distinctBy { it.id }
 }
