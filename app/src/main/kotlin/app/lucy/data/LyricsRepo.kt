@@ -6,7 +6,9 @@ import app.lucy.core.Track
 import app.lucy.core.TrackKind
 import app.lucy.core.dsp.DemoSynth
 import app.lucy.core.parseLrc
+import app.lucy.core.isUrdu
 import app.lucy.core.parseSavedLrc
+import app.lucy.core.readable
 import app.lucy.core.toLrc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -29,7 +31,7 @@ class LyricsRepo(
     /** Null means there are none. Throws when offline, so the caller can offer a retry. */
     suspend fun find(track: Track): Lyrics? = withContext(Dispatchers.IO) {
         // The player, the lock screen and the background search may all want the same song at once.
-        turns.getOrPut(track.id) { Mutex() }.withLock { memory[track.id] ?: load(track)?.also { memory[track.id] = it } }
+        turns.getOrPut(track.id) { Mutex() }.withLock { memory[track.id] ?: load(track)?.readable()?.also { memory[track.id] = it } }
     }
 
     private suspend fun load(track: Track): Lyrics? {
@@ -39,8 +41,10 @@ class LyricsRepo(
         val saved = text?.let(::parseSavedLrc)
         // Before 1.9 Lucy did not know that videos have lyrics of their own.
         val doubtful = saved?.duration != null && track.duration > 0 && abs(saved.duration!! - track.duration) > 1 && STAMP !in text!!
+        // The words are only turned into other letters for showing, so this looks at how they came.
+        val urdu = saved != null && saved.source != SAVED && saved.isUrdu && STAMP !in text!!
         // Before 1.6 Lucy only knew one source and kept bare words when their times were in doubt. Those deserve another look.
-        if (saved != null && !doubtful && (saved.synced || saved.source != SAVED)) return saved
+        if (saved != null && !doubtful && !urdu && (saved.synced || saved.source != SAVED)) return saved
         val result = try {
             search.find(track)
         } catch (e: IOException) {
@@ -67,7 +71,7 @@ class LyricsRepo(
     fun import(id: String, text: String): Boolean {
         val lyrics = parseLrc(text, SAVED) ?: return false
         File(folder, "$id.lrc").writeText(text)
-        memory[id] = lyrics
+        memory[id] = lyrics.readable()
         return true
     }
 }
