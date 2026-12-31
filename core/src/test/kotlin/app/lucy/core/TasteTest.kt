@@ -28,6 +28,14 @@ class TasteTest {
         assertEquals(1, blend(listOf(a), emptyList(), limit = 1).size)
     }
 
+    @Test fun `reads spotify's data download`() {
+        val s = SpotifyExport.parse("""{"tracks":[{"artist":"A","album":"L","track":"One","uri":"spotify:track:abc"},{"artist":"A"}],"albums":[],"bannedTracks":[{"artist":"B","album":"","track":"Two","uri":"spotify:track:def"}],"bannedArtists":[{"name":"Bad Band","uri":"spotify:artist:x"}]}""")!!
+        assertEquals("sabc", s.liked.single().id); assertEquals("One", s.liked.single().title)
+        assertEquals("Two", s.bannedTracks.single().title); assertEquals(listOf("Bad Band"), s.bannedArtists)
+        assertNull(SpotifyExport.parse("""{"username":"someone"}""")); assertNull(SpotifyExport.parse("[]"))
+        assertEquals(listOf("A1"), blend(listOf(listOf(t("Bad Band feat. A", "9"), t("A", "1"))), emptyList(), banned = setOf("bad band")).map { it.id })
+    }
+
     @Test fun `reads deezer`() {
         assertEquals(listOf(27L to "Daft Punk"), Deezer.parseArtists("""{"data":[{"id":27,"name":"Daft Punk"},{"name":"no id"}]}"""))
         val d = Deezer.parseTracks("""{"data":[{"id":3135556,"title":"T","duration":224,"artist":{"name":"A"},"album":{"title":"L","cover_xl":"https://c/1000.jpg"}}]}""").single()

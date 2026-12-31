@@ -53,7 +53,7 @@ class LucyApp : Application() {
         importer = Importer(this, library, lyrics, scope)
         analyzer = Analyzer(this, library, scope)
         downloads = Downloads(library, lyrics, scope, ::message)
-        forYou = ForYouRepo(this, scope)
+        forYou = ForYouRepo(this, scope, ::message)
         covers = CoverFinder(this, library, catalog, settings, importer, scope)
         bus.apply(settings.value)
         scope.launch { settings.state.collect(bus::apply) }

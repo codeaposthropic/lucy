@@ -1,5 +1,7 @@
 package app.lucy.core
 
+import kotlinx.serialization.Serializable
+
 private val GUESTS = Regex("""\s*(,|\bfeat\.?\s|\bft\.?\s|\sx\s).*$""", RegexOption.IGNORE_CASE)
 
 /**
@@ -16,8 +18,8 @@ fun seedArtists(liked: List<Track>, count: Int = 6): List<String> {
 
 private fun songKey(t: Track) = normalise(cleanTitle(t.title).replace(Regex("""\s*[(\[].*$"""), "")) + "|" + normalise(t.artist.replace(GUESTS, ""))
 
-/** Takes one song from each list in turn. Skips songs already [known], doubles, and more than [perArtist] by one artist. */
-fun blend(lists: List<List<Track>>, known: List<Track>, limit: Int = 30, perArtist: Int = 3): List<Track> {
+/** Takes one song from each list in turn. Skips songs already [known], doubles, artists in [banned] (normalised names), and more than [perArtist] by one artist. */
+fun blend(lists: List<List<Track>>, known: List<Track>, limit: Int = 30, perArtist: Int = 3, banned: Set<String> = emptySet()): List<Track> {
     val seen = known.mapTo(HashSet(), ::songKey)
     val artists = HashMap<String, Int>()
     val out = ArrayList<Track>()
@@ -25,9 +27,16 @@ fun blend(lists: List<List<Track>>, known: List<Track>, limit: Int = 30, perArti
         val t = list.getOrNull(i) ?: continue
         val artist = normalise(t.artist)
         if (out.size >= limit) return out
+        if (artist in banned || normalise(t.artist.replace(GUESTS, "")) in banned) continue
         if ((artists[artist] ?: 0) >= perArtist || !seen.add(songKey(t))) continue
         artists.merge(artist, 1, Int::plus)
         out += t
     }
     return out
+}
+
+/** Likes and dislikes brought over from Spotify's data download. */
+@Serializable
+data class SpotifyTaste(val liked: List<Track> = emptyList(), val bannedTracks: List<Track> = emptyList(), val bannedArtists: List<String> = emptyList()) {
+    val isEmpty get() = liked.isEmpty() && bannedTracks.isEmpty() && bannedArtists.isEmpty()
 }

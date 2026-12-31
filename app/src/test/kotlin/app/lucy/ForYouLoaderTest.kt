@@ -1,5 +1,8 @@
 package app.lucy
 
+import app.lucy.core.SpotifyTaste
+import app.lucy.core.Track
+import app.lucy.core.TrackKind
 import app.lucy.data.ForYouLoader
 import app.lucy.data.HttpException
 import kotlinx.coroutines.runBlocking
@@ -41,4 +44,16 @@ class ForYouLoaderTest {
     }
 
     @Test fun `an expired token is reported, not hidden`() { assertFailsWith<HttpException> { runBlocking { ForYouLoader { _, _ -> throw HttpException(401) }.load("t") } } }
+
+    @Test fun `Spotify works alone and its dislikes stay out`() = runBlocking {
+        fun t(artist: String, title: String) = Track("$artist$title", TrackKind.REMOTE, title, artist)
+        val calls = Collections.synchronizedList(ArrayList<String>())
+        val get: suspend (String, String?) -> String = { url, _ -> calls += url; answer(url) }
+        val taste = SpotifyTaste(liked = listOf(t("Band", "Liked")))
+        val songs = ForYouLoader(get).load(null, taste)
+        assertEquals(listOf("Fresh"), songs.picks.map { it.title }); assertEquals(1, songs.spotify.size)
+        assertTrue(calls.none { "googleapis" in it })
+        assertTrue(ForYouLoader(get).load(null, taste.copy(bannedArtists = listOf("neighbour"))).picks.isEmpty())
+        assertTrue(ForYouLoader(get).load(null, taste.copy(bannedTracks = listOf(t("Neighbour", "Fresh")))).picks.isEmpty())
+    }
 }
