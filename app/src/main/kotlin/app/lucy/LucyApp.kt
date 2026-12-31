@@ -54,7 +54,9 @@ class LucyApp : Application() {
         settings = JsonStore(File(filesDir, "settings.json"), Settings.serializer(), Settings(), scope)
         queue = JsonStore(File(filesDir, "queue.json"), QueueState.serializer(), QueueState(), scope)
         catalog = Catalog { settings.value.youtubeKey }
-        lyrics = LyricsRepo(library.lyrics, LyricsSearch({ catalog.songs(it, null) }) { url, json -> Http.text(url, if (json != null) mapOf("User-Agent" to Http.DESKTOP) else emptyMap(), json = json) })
+        lyrics = LyricsRepo(library.lyrics, LyricsSearch({ catalog.songs(it, null) }, catalog::musicVideos) { url, json -> Http.text(url, if (json != null) mapOf("User-Agent" to Http.DESKTOP) else emptyMap(), json = json) }) { id ->
+            settings.update { it.copy(nudges = it.nudges - id) }
+        }
         bus = AudioBus(library::find)
         importer = Importer(this, library, lyrics, scope)
         analyzer = Analyzer(this, library, scope)

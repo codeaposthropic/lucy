@@ -179,9 +179,10 @@ object YouTubeMusic {
     const val URL = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
     /** Songs only, no videos, artists or playlists. */
     private const val SONGS = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
+    private const val VIDEOS = "EgWKAQIQAWoKEAkQChAFEAMQBA=="
 
-    fun request(query: String) =
-        """{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20261215.01.00","hl":"en"}},"query":${JsonPrimitive(query)},"params":"$SONGS"}"""
+    fun request(query: String, videos: Boolean = false) =
+        """{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20261215.01.00","hl":"en"}},"query":${JsonPrimitive(query)},"params":"${if (videos) VIDEOS else SONGS}"}"""
 
     fun parse(body: String): List<VideoCandidate> {
         val out = LinkedHashMap<String, VideoCandidate>()

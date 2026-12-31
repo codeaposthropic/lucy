@@ -17,6 +17,14 @@ class FilesTest {
     }
     private fun files() = dir.listFiles().orEmpty().filter { it.name.startsWith("tagged") && it.extension != "pcm" }.also { assertTrue(it.size >= 9, "run scripts/make-fixtures.sh first") }
 
+    @Test fun `knows an mp3 with a rough seek table`() {
+        fun frame(id: String) = byteArrayOf(-1, -5, 0x90.toByte(), 0) + ByteArray(32) + id.toByteArray() + ByteArray(400)
+        fun src(b: ByteArray) = object : ByteSource { override val size = b.size.toLong(); override fun read(position: Long, length: Int) = b.copyOfRange(minOf(position.toInt(), b.size), minOf(position.toInt() + length, b.size)) }
+        val tag = "ID3".toByteArray() + byteArrayOf(4, 0, 0, 0, 0, 1, 2) + ByteArray(130)
+        assertTrue(TagReader.isVariableMp3(src(frame("Xing")))); assertTrue(TagReader.isVariableMp3(src(tag + frame("VBRI"))))
+        assertFalse(TagReader.isVariableMp3(src(tag + frame("Info")))); assertFalse(TagReader.isVariableMp3(src(ByteArray(0))))
+    }
+
     @Test fun `every format gives its tags, cover and length`() {
         for (f in files()) {
             val t = assertNotNull(TagReader.read(Disk(f)), f.name)

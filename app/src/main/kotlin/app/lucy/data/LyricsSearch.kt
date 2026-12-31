@@ -20,9 +20,14 @@ import kotlin.math.roundToInt
  * messy or swapped names. LRCLIB is asked when that has no times, or only times for a recording of another length.
  *
  * @param songs YouTube Music's song search
+ * @param videos its video search, for files made from a music video
  * @param get fetches an address; a second argument is JSON to post to it
  */
-class LyricsSearch(private val songs: suspend (SongName) -> List<VideoCandidate>, private val get: suspend (String, String?) -> String) {
+class LyricsSearch(
+    private val songs: suspend (SongName) -> List<VideoCandidate>,
+    private val videos: suspend (SongName) -> List<VideoCandidate>,
+    private val get: suspend (String, String?) -> String,
+) {
     /** @property complete false when a service did not answer, so a later try may do better */
     class Result(val lyrics: Lyrics?, val complete: Boolean)
 
@@ -45,9 +50,13 @@ class LyricsSearch(private val songs: suspend (SongName) -> List<VideoCandidate>
 
         val seen = LinkedHashMap<String, VideoCandidate>()
         val song = attempt { findSong(track) { name -> songs(name).onEach { seen.putIfAbsent(it.videoId, it) } } }
-        if (song != null) for (cut in cutsOf(song, seen.values, track.duration).take(3)) {
-            attempt { youTube(cut) }?.let(options::add)
-            if (fits()) break
+        if (song != null) {
+            fun cuts() = cutsOf(song, seen.values, track.duration)
+            if (track.duration > 0 && abs(cuts()[0].duration - track.duration) > CLOSE) attempt { videos(names(track, song)[0]) }?.forEach { seen.putIfAbsent(it.videoId, it) }
+            for (cut in cuts().take(4)) {
+                attempt { youTube(cut) }?.let(options::add)
+                if (fits()) break
+            }
         }
         if (!fits()) for (name in names(track, song)) {
             attempt { lrcLib(name, track) }?.let(options::add)
@@ -86,6 +95,6 @@ class LyricsSearch(private val songs: suspend (SongName) -> List<VideoCandidate>
     private companion object {
         const val LRCLIB = "https://lrclib.net/api"
         /** Seconds two recordings may differ and still be the same one. */
-        const val CLOSE = 3.0
+        const val CLOSE = 1.5
     }
 }

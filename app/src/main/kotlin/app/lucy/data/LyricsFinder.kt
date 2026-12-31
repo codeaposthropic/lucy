@@ -16,13 +16,13 @@ import java.io.IOException
 enum class LyricsPhase { IDLE, LOOKING, AFTER_COVERS, NEEDS_WIFI, OFFLINE, TROUBLE, OFF }
 data class LyricsStatus(val phase: LyricsPhase = LyricsPhase.IDLE, val left: Int = 0)
 
-/** Raise this when the search gets better, and every song without synced lyrics is looked up once more. */
-private const val SEARCH = 1
+/** Raise this when the search gets better, and every song that did not bring its own lyrics is checked once more. */
+private const val SEARCH = 2
 
 /** A song whose audio is on this phone, so its lyrics should be too. */
 private val Track.isKept get() = kind != TrackKind.DEMO && uri != null
 val Track.lacksLyrics get() = isKept && !hasLyrics && lyricSearch >= SEARCH
-internal val Track.wantsLyrics get() = isKept && !hasLyrics && lyricSearch < SEARCH
+internal val Track.wantsLyrics get() = isKept && lyricSearch < SEARCH && (!hasLyrics || lyricSearch > 0)
 
 /** Fetches lyrics for the songs on the phone ahead of time, one by one, so that they also follow along offline. */
 class LyricsFinder(private val library: Library, private val lyrics: LyricsRepo, settings: JsonStore<Settings>, covers: CoverFinder, importer: Importer, scope: CoroutineScope) {
