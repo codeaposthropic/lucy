@@ -40,9 +40,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lucy.R
+import app.lucy.core.SongName
 import app.lucy.core.Track
 import app.lucy.core.TrackKind
+import app.lucy.core.coverName
 import app.lucy.core.isFull
+import app.lucy.data.CoverFinder
+import app.lucy.data.withCover
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -120,27 +124,57 @@ private fun AddTo(tracks: List<Track>) {
     for (p in data.playlists) Action(R.drawable.ic_list_music, p.name, "${p.trackIds.size} songs") { model.library.addTo(p.id, tracks); model.sheet = null; model.app.message("Added to ${p.name}") }
 }
 
+private enum class CoverSource(val label: String) { YOUTUBE("YouTube"), OFFICIAL("Album art") }
+
 @Composable
 private fun Covers(track: Track) {
     val model = LocalModel.current
-    var query by remember { mutableStateOf("${track.artist} ${track.album.ifEmpty { track.title }}") }
-    var term by remember { mutableStateOf(query) }
-    val found by produceState<List<Track>?>(null, term) { value = null; value = runCatching { model.app.catalog.search(term, 25).distinctBy { it.coverUrl } }.getOrDefault(emptyList()) }
+    var source by remember { mutableStateOf(if (track.kind == TrackKind.LOCAL) CoverSource.YOUTUBE else CoverSource.OFFICIAL) }
+    val name = remember { coverName(track) ?: SongName(track.artist, track.title) }
+    var query by remember(source) { mutableStateOf(if (source == CoverSource.YOUTUBE) "${name.artist} ${name.title}".trim() else "${track.artist} ${track.album.ifEmpty { track.title }}") }
+    var term by remember(source) { mutableStateOf(query) }
+    // Each result is a stand-in track, so the grid and its loading states are the same for both sources.
+    val found by produceState<List<Track>?>(null, source, term) {
+        value = null
+        value = try {
+            if (source == CoverSource.OFFICIAL) model.app.catalog.search(term, 25).distinctBy { it.coverUrl }
+            else {
+                val want = SongName("", term)
+                val songs = try { model.app.catalog.songs(want, track.duration).distinctBy { it.art }.take(12) } catch (_: java.io.IOException) { emptyList() }
+                val videos = try { model.app.catalog.videos(want, track.duration, 12) } catch (e: java.io.IOException) { if (songs.isEmpty()) throw e else emptyList() }
+                // previewUrl carries the full-size art to the tap below.
+                (songs + videos).map { Track(it.videoId, TrackKind.REMOTE, it.title, it.channel, coverUrl = CoverFinder.preview(it), previewUrl = it.art) }
+            }
+        } catch (_: java.io.IOException) { emptyList() }
+    }
     Column(Modifier.padding(horizontal = 20.dp)) {
         Label("Choose a cover", Type.title, modifier = Modifier.padding(bottom = 12.dp))
+        Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (s in CoverSource.entries) Choice(s.label, s == source) { source = s } }
+        val own = track.ownCover
+        if (own != null && own != track.coverFile) QuietButton("Put back the file's own cover", R.drawable.ic_file_music, Modifier.padding(bottom = 12.dp)) {
+            model.library.change(track.id) { it.withCover(own) }
+            model.sheet = null
+        }
         Field(query, "Album or song", icon = R.drawable.ic_search, onSubmit = { term = query }) { query = it }
         Spacer(Modifier.height(14.dp))
         when {
-            found == null -> Label("Looking for official covers", Type.body, Ink.faint)
+            found == null -> Label("Looking for covers", Type.body, Ink.faint)
             found!!.isEmpty() -> Label("No covers found. Check the connection or change the words.", Type.body, Ink.soft, lines = 3)
             else -> LazyVerticalGrid(GridCells.Fixed(3), Modifier.heightIn(max = 420.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(found!!) { c ->
-                    Cover(c, Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = "Use the cover of ${c.album}") {
-                        // The whole album gets it, because that is what a cover belongs to.
-                        val ids = model.library.store.value.tracks.filter { it.id == track.id || app.lucy.core.sameAlbum(it, track) }.map { it.id }
-                        ids.forEach { id -> model.library.change(id) { it.copy(coverUrl = c.coverUrl, coverFile = null) } }
+                    val video = source == CoverSource.YOUTUBE
+                    Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = "Use the cover of ${if (video) c.title else c.album}") {
+                        if (video) model.app.covers.use(track, c.id, c.previewUrl) { model.app.message("Couldn't load that cover. Check the connection.") }
+                        else {
+                            // The whole album gets it, because that is what a cover belongs to.
+                            val ids = model.library.store.value.tracks.filter { it.id == track.id || app.lucy.core.sameAlbum(it, track) }.map { it.id }
+                            ids.forEach { id -> model.library.change(id) { it.withCover(null, c.coverUrl) } }
+                        }
                         model.sheet = null
-                    })
+                    }) {
+                        Cover(c)
+                        if (video) Label(c.title, Type.small, Ink.soft, Modifier.padding(top = 4.dp))
+                    }
                 }
             }
         }

@@ -40,6 +40,9 @@ import app.lucy.core.applying
 import app.lucy.core.matchTrack
 import app.lucy.core.parseVideoId
 import app.lucy.core.splitArtistTitle
+import app.lucy.data.CoverPhase
+import app.lucy.data.coverSearched
+import app.lucy.data.lacksCover
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -96,7 +99,9 @@ fun SyncScreen(padding: PaddingValues) {
     LazyColumn(contentPadding = padding, modifier = Modifier.fillMaxSize()) {
         item {
             Label("Sync", Type.hero, modifier = Modifier.padding(start = 20.dp, top = 14.dp))
-            Label("Paste YouTube links, or share one to Lucy. She cleans the title, finds the song in your library and remembers it even if the video disappears.", Type.body, Ink.soft, Modifier.padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 14.dp), lines = 5)
+            Connections()
+            SectionTitle("YouTube links")
+            Label("Paste YouTube links, or share one to Lucy. She cleans the title, finds the song in your library and remembers it even if the video disappears.", Type.body, Ink.soft, Modifier.padding(horizontal = 20.dp).padding(bottom = 14.dp), lines = 5)
             Field(input, "Paste one or more links", Modifier.padding(horizontal = 20.dp), R.drawable.ic_link, lines = 4) { input = it }
             Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MainButton(if (busy) "Working…" else "Add links", R.drawable.ic_plus, enabled = !busy && input.isNotBlank()) { add(input) }
@@ -106,6 +111,7 @@ fun SyncScreen(padding: PaddingValues) {
         }
         if (data.links.isNotEmpty()) item { SectionTitle("Linked songs") }
         items(data.links, key = { it.videoId }) { LinkRow(it, data.tracks) }
+        item { CoverSettings() }
         item { TransferDemo(data.links) }
         item { KeyField() }
     }
@@ -132,6 +138,29 @@ private fun LinkRow(link: SyncLink, tracks: List<Track>) {
         if (match != null && link.coverUrl != null && match.coverUrl != link.coverUrl && match.coverFile == null)
             IconAction(R.drawable.ic_image, "Use the official cover for ${match.title}", Ink.soft, 19.dp) { model.library.change(match.id) { it.copy(coverUrl = link.coverUrl) } }
         IconAction(R.drawable.ic_trash_2, "Remove link", Ink.faint, 18.dp) { model.library.store.update { d -> d.copy(links = d.links.filter { it.videoId != link.videoId }) } }
+    }
+}
+
+@Composable
+private fun CoverSettings() {
+    val model = LocalModel.current
+    val s by model.settings.collectAsState()
+    val c by model.app.covers.status.collectAsState()
+    val data by model.library.store.state.collectAsState()
+    val unmatched = data.tracks.count { it.lacksCover && it.coverSearched }
+    SectionTitle("Covers for your songs", note = when (c.phase) {
+        CoverPhase.LOOKING -> "Working on it, ${c.left} left."
+        CoverPhase.NEEDS_WIFI -> "${songs(c.left)} waiting for Wi-Fi."
+        CoverPhase.OFFLINE -> "${songs(c.left)} waiting for a connection."
+        CoverPhase.TROUBLE -> "YouTube isn't answering. ${songs(c.left)} waiting."
+        CoverPhase.PAUSED -> "Stopped with ${songs(c.left)} to go."
+        else -> if (unmatched > 0) "${songs(unmatched)} had no clear match on YouTube." else "Covers you pick yourself are never replaced."
+    })
+    SwitchRow("Find covers on YouTube", "Album art from YouTube Music for the songs on this phone. Lucy sends the song's name and artist, and keeps the picture for offline.", s.autoCovers) { on -> model.app.settings.update { it.copy(autoCovers = on) } }
+    if (s.autoCovers) {
+        SwitchRow("Also on mobile data", "Otherwise Lucy waits for Wi-Fi.", s.coversOnMobile) { on -> model.app.settings.update { it.copy(coversOnMobile = on) } }
+        if (c.phase == CoverPhase.PAUSED || c.phase == CoverPhase.TROUBLE) QuietButton("Continue", R.drawable.ic_image, Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { model.app.covers.resume() }
+        else if (c.phase == CoverPhase.IDLE && unmatched > 0) QuietButton("Look again", R.drawable.ic_refresh_cw, Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { model.app.covers.lookAgain() }
     }
 }
 

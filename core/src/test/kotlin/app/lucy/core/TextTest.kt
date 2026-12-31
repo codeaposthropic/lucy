@@ -100,4 +100,51 @@ class TextTest {
         assertEquals(listOf(VideoCandidate("aaaaaaaaaaa", "One Two", "Chan", 201), VideoCandidate("bbbbbbbbbbb", "New", "Chan2", 3723)), YouTube.parseSearchPage(html))
         assertEquals(emptyList(), YouTube.parseSearchPage("<html>consent</html>"))
     }
+
+    private fun file(title: String, artist: String = "Unknown artist", duration: Double = 200.0) = Track("x", TrackKind.LOCAL, title, artist, duration = duration)
+
+    @Test fun `reads song names out of messy files`() {
+        for ((track, want) in listOf(
+            file("Band_-_Song_(Official_Video)") to SongName("Band", "Song"),
+            file("y2mate.com - Band - Song (320 kbps)") to SongName("Band", "Song"),
+            file("Song (Lyrics)", "BandVEVO") to SongName("Band", "Song"),
+            file("Band - Song [Official Audio] [dQw4w9WgXcQ]") to SongName("Band", "Song"),
+            file("Song - Live", "Band") to SongName("Band", "Song - Live"),
+            file("Band - Song", "Band") to SongName("Band", "Song"),
+            file("1999", "Prince") to SongName("Prince", "1999"),
+            file("Music", "Madonna") to SongName("Madonna", "Music"),
+        )) assertEquals(want, coverName(track), track.title)
+        for (t in listOf(file("AUD-20240101-WA0003"), file("Track 03", "Prince"), file("Recording 12"), file("***"))) assertNull(coverName(t), t.title)
+        assertEquals("dQw4w9WgXcQ", videoIdInName("Band - Song [dQw4w9WgXcQ].mp3"))
+        for (n in listOf("Song [Performance].mp3", "Song.mp3", "Song (dQw4w9WgXcQ) x.mp3", null)) assertNull(videoIdInName(n))
+    }
+
+    @Test fun `takes a cover only from the same song`() {
+        fun v(title: String, channel: String, duration: Int = 200) = VideoCandidate("$title/$channel", title, channel, duration)
+        fun pick(want: SongName, vararg c: VideoCandidate, duration: Double = 200.0) = pickCover(c.toList(), want, duration)?.title
+        val want = SongName("Band", "Song")
+        assertEquals("Band - Song (Official Video)", pick(want, v("Band - Other Tune", "Band"), v("Band - Song (Official Video)", "BandVEVO", 235)))
+        assertEquals("Song", pick(want, v("Band - Song (Official Video)", "Uploads", 235), v("Song", "Band - Topic")))
+        // Right words, wrong recording or wrong person.
+        assertNull(pick(want, v("Band - Song (Karaoke)", "Sing"), v("Band - Song (Live)", "Band"), v("Song", "Somebody Else"), v("Band - Song 1 hour", "Loops", 3600), v("Band interview", "Band")))
+        // Named the other way round, a guest, an accent, an apostrophe, a script without spaces.
+        assertEquals("Band - Song", pick(SongName("Song", "Band"), v("Band - Song", "x")))
+        assertEquals("Band ft. Guest - Song", pick(SongName("Band, Guest", "Song (feat. Guest)"), v("Band ft. Guest - Song", "x")))
+        assertEquals("Beyoncé - Don’t Stop", pick(SongName("Beyonce", "Dont Stop"), v("Beyoncé - Don’t Stop", "x")))
+        assertEquals("歌手「夜に駆ける」MV", pick(SongName("歌手", "夜に駆ける"), v("歌手「夜に駆ける」MV", "x")))
+        // Without an artist the length has to agree.
+        assertNull(pick(SongName("", "Song"), v("Someone - Song", "x", 220))); assertEquals("Someone - Song", pick(SongName("", "Song"), v("Someone - Song", "x", 203)))
+    }
+
+    @Test fun `reads songs and album art from youtube music`() {
+        fun item(title: String, facts: String) = """{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"$title"},"thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://x/a=w60-h60-l90-rj"},{"url":"https://x/a=w120-h120-l90-rj"}]}}},
+          "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"$title"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[$facts]}}}]}}"""
+        val body = """{"contents":[${item("Song", """{"text":"Band"},{"text":" & "},{"text":"Guest"},{"text":" • "},{"text":"Album"},{"text":" • "},{"text":"3:21"}""")},${item("Artist page", """{"text":"Artist"}""")}]}"""
+        assertEquals(listOf(VideoCandidate("Song", "Song", "Band & Guest", 201, "https://x/a=w600-h600-l90-rj", "Album")), YouTubeMusic.parse(body))
+        assertEquals("Song", pickCover(YouTubeMusic.parse(body), SongName("Band", "Song"), 200.0)?.title)
+        // The file's own album beats a single that ranks higher.
+        val single = VideoCandidate("s", "Song", "Band", 200, "s", "Song"); val album = VideoCandidate("a", "Song", "Band", 203, "a", "Big Album (Deluxe)")
+        assertEquals("a", pickCover(listOf(single, album), SongName("Band", "Song"), 200.0, "Big Album")?.videoId); assertEquals("s", pickCover(listOf(single, album), SongName("Band", "Song"), 200.0)?.videoId)
+        assertTrue("\"query\":\"a \\\"b\\\"\"" in YouTubeMusic.request("a \"b\""))
+    }
 }

@@ -7,9 +7,12 @@ import app.lucy.core.VideoCandidate
 import app.lucy.core.net.Audius
 import app.lucy.core.net.ITunes
 import app.lucy.core.net.YouTube
+import app.lucy.core.net.YouTubeMusic
 import app.lucy.core.rankCandidates
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+
+class NoVideosException : IOException("YouTube returned no videos for this song")
 
 /** Every online source lives here. Delete a block and its Discover section, and the rest of Lucy still works. */
 class Catalog(private val youtubeKey: () -> String) {
@@ -40,20 +43,30 @@ class Catalog(private val youtubeKey: () -> String) {
         Audius.parse(Http.text("${Audius.BASE}/tracks/trending?limit=40&time=week" + (genre?.let { "&genre=${Http.enc(it)}" } ?: "")))
     }
 
-    /** Up to six videos for a song, best match first. */
-    suspend fun videos(song: SongName, duration: Double?): List<VideoCandidate> {
+    /**
+     * Videos for a song, best match first. A key allows about a hundred searches a day, so bulk
+     * work sets [spareKey] and leaves them for playing.
+     */
+    suspend fun videos(song: SongName, duration: Double?, limit: Int = YouTube.MAX_CANDIDATES, spareKey: Boolean = false): List<VideoCandidate> {
         val query = "${song.artist} ${song.title}".trim()
         val found = cached("y:$query", 6 * 60) {
             val key = youtubeKey()
-            val list = if (key.isNotBlank()) byApi(query, key) else YouTube.parseSearchPage(
+            val list = if (key.isNotBlank() && !spareKey) byApi(query, key) else YouTube.parseSearchPage(
                 Http.text(
                     "https://www.youtube.com/results?hl=en&search_query=${Http.enc(query)}",
                     mapOf("User-Agent" to Http.DESKTOP, "Accept-Language" to "en-US,en;q=0.9", "Cookie" to "SOCS=CAI"),
                 ),
             )
-            list.ifEmpty { throw IOException("YouTube returned no videos for this song") }
+            list.ifEmpty { throw NoVideosException() }
         }
-        return rankCandidates(found, song, duration).take(YouTube.MAX_CANDIDATES)
+        return rankCandidates(found, song, duration).take(limit)
+    }
+
+    /** The same song on YouTube Music, with album art. Empty when it has none. */
+    suspend fun songs(song: SongName, duration: Double?): List<VideoCandidate> {
+        val query = "${song.artist} ${song.title}".trim()
+        val found = cached("m:$query", 6 * 60) { YouTubeMusic.parse(Http.text(YouTubeMusic.URL, mapOf("User-Agent" to Http.DESKTOP), json = YouTubeMusic.request(query))) }
+        return rankCandidates(found, song, duration)
     }
 
     private suspend fun byApi(query: String, key: String): List<VideoCandidate> {

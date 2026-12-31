@@ -41,6 +41,10 @@ data class Track(
     /** File name inside the app's cover folder. */
     val coverFile: String? = null,
     val coverUrl: String? = null,
+    /** Which generation of the cover search has dealt with this song. 0 is none; see CoverFinder. */
+    val coverSearch: Int = 0,
+    /** The cover the file came with, kept so it can be put back. */
+    val ownCover: String? = null,
     /** 30 second clip of a catalogue track. */
     val previewUrl: String? = null,
     /** Full song from the free catalogue. */
@@ -94,4 +98,8 @@ data class DeviceProfile(
 /** True when the whole song can play through Lucy's own engine, in the background and with the EQ. */
 val Track.isFull get() = uri != null || streamUrl != null || kind != TrackKind.REMOTE
 
-data class VideoCandidate(val videoId: String, val title: String, val channel: String, val duration: Int)
+data class VideoCandidate(val videoId: String, val title: String, val channel: String, val duration: Int,
+    /** Square album art, for songs from YouTube Music. */
+    val art: String? = null,
+    val album: String = "",
+)
