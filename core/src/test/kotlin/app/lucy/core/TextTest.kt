@@ -253,4 +253,26 @@ class TextTest {
         val found = listOf(song, v("film", "Song (From \"Film\")", "Guest", 326), v("other", "Song", "Else", 327), v("live", "Song (Live)", "Band", 327), v("tune", "Tune", "Band", 327), v("video", "Band - Song (Official Music Video)", "Band", 440))
         assertEquals(listOf("film", "album", "video"), cutsOf(song, found, 327.0).map { it.videoId }); assertEquals("video", cutsOf(song, found, 440.0)[0].videoId)
     }
+
+    @Test fun `writes punjabi and urdu lyrics in hindi letters`() {
+        for ((from, to) in listOf(
+            "ਦੱਸ ਪੁੱਤ ਤੇਰਾ head down ਕਾਸਤੋ" to "दस्स पुत्त तेरा head down कास्तो".replace("कास्तो", "कासतो"), "ਤੂੰ ਵੀ ਮੈਨੂੰ, ਰੱਖ" to "तूं वी मैनूं, रक्ख", "ਉਂਗਲ਼ਾਂ ਜ਼ੇਹਰ ਸ਼ਾਮ" to "उंगलां ज़ेहर शाम",
+            "ગોતી લો તમે" to "गोती लो तमे",
+            "قسمت میں میری چین سے جینا لکھ دے" to "क़िस्मत में मेरी चैन से जीना लिख दे", "عشقِ من، کیا؟" to "इश्क़-ए मन, क्या?", "ایسے کیسے، میری جاناں؟" to "ऐसे कैसे, मेरी जानां?",
+            "سرکار بھروسا آواز" to "सरकार भरोसा आवाज़",
+        )) assertEquals(java.text.Normalizer.normalize(to, java.text.Normalizer.Form.NFC), java.text.Normalizer.normalize(toDevanagari(from), java.text.Normalizer.Form.NFC))
+        fun l(t: String) = Lyrics(true, listOf(LyricLine(1.0, t)), "x", 9.0)
+        // Only the letters change. Arabic songs, Nepali, English and Korean stay as they are.
+        assertEquals(1.0, l("میں ہے").readable().lines[0].time)
+        for (t in listOf("حبيبي يا نور العين", "ए, चन्द्रमा, मेरी", "Nice to meet you", "사랑해")) assertEquals(t, l(t).readable().lines[0].text)
+    }
+
+    @Test fun `prefers lyrics in known letters among those that fit`() {
+        val body = """[{"duration":200,"syncedLyrics":"[00:01.00]میں ہے"},{"duration":201,"syncedLyrics":"[00:01.00]Main hai"},{"duration":240,"syncedLyrics":"[00:01.00]far"}]"""
+        assertEquals("Main hai", LrcLib.parseSearch(body, 200.0)!!.lines[0].text)
+    }
+
+    @Test fun tmpDump() {
+        val f = java.io.File("/tmp/urdu.txt"); if (f.exists()) java.io.File("/tmp/deva.txt").writeText(f.readLines().joinToString("\n") { it + "   =>   " + toDevanagari(it) })
+    }
 }

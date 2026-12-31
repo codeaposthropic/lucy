@@ -9,6 +9,7 @@ import app.lucy.core.cleanTitle
 import app.lucy.core.coverName
 import app.lucy.core.cutsOf
 import app.lucy.core.findSong
+import app.lucy.core.isUrdu
 import app.lucy.core.net.LrcLib
 import app.lucy.core.net.YouTubeMusic
 import java.io.File
@@ -53,7 +54,8 @@ class LyricsSearch(
             null
         }
         fun off(l: Lyrics) = l.duration?.takeIf { track.duration > 0 }?.let { abs(it - track.duration) } ?: 0.0
-        fun fits() = options.any { it.synced && off(it) <= CLOSE }
+        // Urdu letters can be turned into Hindi ones, but a version that was written in those reads better.
+        fun fits() = options.any { it.synced && off(it) <= CLOSE && !it.isUrdu }
 
         val seen = LinkedHashMap<String, VideoCandidate>()
         val song = attempt { findSong(track) { name -> songs(name).onEach { seen.putIfAbsent(it.videoId, it) } } }
@@ -69,7 +71,7 @@ class LyricsSearch(
             attempt { lrcLib(name, track) }?.let(options::add)
             if (fits()) break
         }
-        val best = options.minWithOrNull(compareBy({ !it.synced }, ::off))
+        val best = options.minWithOrNull(compareBy({ !it.synced }, { off(it) > 2 }, { it.isUrdu }, ::off))
         trouble?.let { if (best == null) throw it }
         return Result(best, trouble == null)
     }
@@ -112,7 +114,7 @@ class LyricsSearch(
         if (track.duration > 0) {
             try {
                 val album = if (track.album.isNotEmpty() && track.kind != TrackKind.LOCAL) "&album_name=${Http.enc(track.album)}" else ""
-                LrcLib.parseOne(get("$LRCLIB/get?$song$album&duration=${track.duration.roundToInt()}", null))?.let { if (it.synced) return it }
+                LrcLib.parseOne(get("$LRCLIB/get?$song$album&duration=${track.duration.roundToInt()}", null))?.let { if (it.synced && !it.isUrdu) return it }
             } catch (e: HttpException) {
                 if (e.status != 404 && e.status != 400) throw e
             }

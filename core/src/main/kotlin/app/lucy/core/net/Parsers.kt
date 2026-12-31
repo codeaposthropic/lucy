@@ -161,9 +161,11 @@ object LrcLib {
     /** Search results, closest duration first, synced before plain. */
     fun parseSearch(body: String, duration: Double): Lyrics? {
         val items = JSON.parseToJsonElement(body).arr().orEmpty()
+        fun off(e: JsonElement) = if (duration > 0) abs((e.at("duration").num() ?: 1e6) - duration) else 0.0
         val sorted = items.sortedWith(
-            compareBy<JsonElement> { it.at("syncedLyrics").str().isNullOrBlank() }
-                .thenBy { if (duration > 0) abs((it.at("duration").num() ?: 1e6) - duration) else 0.0 },
+            compareBy<JsonElement> { it.at("syncedLyrics").str().isNullOrBlank() }.thenBy { off(it) > 2 }
+                // Among versions that fit, one in letters the reader knows.
+                .thenBy { e -> (e.at("syncedLyrics").str() ?: e.at("plainLyrics").str()).orEmpty().any { it in '\u0600'..'\u06FF' } }.thenBy(::off),
         )
         return sorted.firstNotNullOfOrNull(::lyrics)
     }
