@@ -21,6 +21,8 @@ data class LibraryData(
     /** Catalogue songs that were played or queued without being saved. */
     val passing: List<Track> = emptyList(),
     val demoLikes: Set<String> = emptySet(),
+    /** Ids of songs from the phone that were taken out of the library. They never come back by themselves. */
+    val forgotten: Set<String> = emptySet(),
 )
 
 class Library(context: Context, scope: CoroutineScope) {
@@ -49,7 +51,7 @@ class Library(context: Context, scope: CoroutineScope) {
     fun isSaved(id: String) = store.value.tracks.any { it.id == id }
 
     fun save(track: Track) = store.update { d ->
-        if (d.tracks.any { it.id == track.id }) d else d.copy(tracks = d.tracks + track.copy(addedAt = System.currentTimeMillis()), passing = d.passing.filter { it.id != track.id })
+        if (d.tracks.any { it.id == track.id }) d else d.copy(tracks = d.tracks + track.copy(addedAt = System.currentTimeMillis()), passing = d.passing.filter { it.id != track.id }, forgotten = d.forgotten - track.id)
     }
 
     /** Remembers catalogue songs so the queue can show them after a restart. */
@@ -76,6 +78,7 @@ class Library(context: Context, scope: CoroutineScope) {
             d.copy(
                 tracks = d.tracks.filter { it.id != track.id },
                 playlists = d.playlists.map { it.copy(trackIds = it.trackIds - track.id) },
+                forgotten = if (track.kind == TrackKind.LOCAL) d.forgotten + track.id else d.forgotten,
             )
         }
         File(lyrics, "${track.id}.lrc").delete()
