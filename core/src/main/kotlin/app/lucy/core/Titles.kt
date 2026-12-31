@@ -63,7 +63,9 @@ private val SURPRISES = listOf("live", "cover", "karaoke", "remix", "sped up", "
 private fun has(text: String, word: String) = Regex("\\b$word\\b", I).containsMatchIn(text)
 
 /** True for a live, cover or slowed version nobody asked for. */
-fun hasSurprise(title: String, wanted: String) = SURPRISES.any { has(title, it) && !has(wanted, it) }
+fun hasSurprise(title: String, wanted: String) = surprises(title, wanted).isNotEmpty()
+
+fun surprises(title: String, wanted: String) = SURPRISES.filter { has(title, it) && !has(wanted, it) }
 
 /** Full-song upload first: right length, artist or Topic channel, no live or cover surprises. */
 fun rankCandidates(list: List<VideoCandidate>, want: SongName, duration: Double?): List<VideoCandidate> {
