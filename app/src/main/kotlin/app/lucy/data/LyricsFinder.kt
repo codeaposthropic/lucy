@@ -32,24 +32,24 @@ val Track.lacksLyrics get() = isKept && !hasLyrics && lyricSearch >= SEARCH
 internal val Track.wantsLyrics get() = isKept && lyricSearch < SEARCH && (!hasLyrics || lyricSearch > 0)
 
 /** How the search went since Lucy started. */
-internal data class LyricsRun(val failures: Int = 0, val skipped: Set<String> = emptySet(), val tries: Map<String, Int> = emptyMap()) {
+internal data class LyricsRun(val failures: Int = 0, val skipped: Set<String> = emptySet(), val tries: Map<String, Int> = emptyMap(), val late: Set<String> = emptySet()) {
     /** This song waits until next time. One bad answer must not hold up the others. */
     fun missed(id: String) = copy(skipped = skipped + id, tries = tries + (id to (tries[id] ?: 0) + 1))
 }
 
 /** What the finder is up to, and the songs whose turn it is if it may look now. */
-internal fun nextLyrics(tracks: List<Track>, s: Settings, net: Net, run: LyricsRun, covering: Boolean, importing: Boolean): Pair<LyricsStatus, List<Track>> {
+internal fun nextLyrics(tracks: List<Track>, s: Settings, net: Net, run: LyricsRun, covering: Boolean, importing: Boolean, refused: Boolean = false, atOnce: Int = AT_ONCE): Pair<LyricsStatus, List<Track>> {
     val todo = tracks.filter { it.wantsLyrics }
     // Songs that failed go to the back, or a few stubborn ones would keep all others from ever getting a turn.
-    val open = todo.filter { it.id !in run.skipped && (run.tries[it.id] ?: 0) < MAX_TRIES }.sortedBy { run.tries[it.id] ?: 0 }
+    val open = todo.filter { it.id !in run.skipped && (run.tries[it.id] ?: 0) < MAX_TRIES }.sortedBy { (run.tries[it.id] ?: 0) + if (it.id in run.late) 1 else 0 }
     // The search for covers also puts names right, and the right name finds the right lyrics. So a song waits for its own cover, not for all.
-    val next = if (importing) emptyList() else open.filter { !covering || !it.wantsLook }.take(AT_ONCE)
+    val next = if (importing) emptyList() else open.filter { !covering || !it.wantsLook }.take(atOnce)
     val phase = when {
         !s.autoLyrics -> LyricsPhase.OFF
         todo.isEmpty() -> LyricsPhase.IDLE
         net == Net.NONE -> LyricsPhase.OFFLINE
         net == Net.METERED && !s.coversOnMobile -> LyricsPhase.NEEDS_WIFI
-        run.failures >= MAX_FAILURES || open.isEmpty() -> LyricsPhase.TROUBLE
+        refused || run.failures >= MAX_FAILURES || open.isEmpty() -> LyricsPhase.TROUBLE
         next.isEmpty() -> LyricsPhase.AFTER_COVERS
         else -> LyricsPhase.LOOKING
     }
@@ -69,16 +69,17 @@ class LyricsFinder(private val library: Library, private val lyrics: LyricsRepo,
     val status: StateFlow<LyricsStatus> = flow
 
     init {
-        val others = combine(covers.status, importer.progress) { c, i -> (c.phase == CoverPhase.LOOKING) to (i?.running == true) }
-        val turns = combine(library.store.state, settings.state, covers.net, session, others) { data, s, net, run, (covering, importing) ->
-            val (status, next) = nextLyrics(data.tracks, s, net, run, covering, importing)
+        val others = combine(covers.status, importer.progress, Http.youtube.waiting) { c, i, r -> Triple(c.phase == CoverPhase.LOOKING, i?.running == true, r != null) }
+        val turns = combine(library.store.state, settings.state, covers.net, session, others) { data, s, net, run, (covering, importing, refused) ->
+            val (status, next) = nextLyrics(data.tracks, s, net, run, covering, importing, refused, if (Http.youtube.careful) 1 else AT_ONCE)
             flow.value = status
             next
         }
-        scope.launch(Dispatchers.IO) {
+        scope.launch(Dispatchers.IO + Patient) {
             while (true) {
                 val batch = turns.first { it.isNotEmpty() }
-                val answered = coroutineScope { batch.map { async { look(it) } }.awaitAll() }
+                val answered = coroutineScope { batch.map { async { look(it) } }.awaitAll() }.filterNotNull()
+                if (answered.isEmpty()) continue
                 session.update { it.copy(failures = if (answered.any { ok -> ok }) 0 else it.failures + 1) }
                 delay(PAUSE_MS)
             }
@@ -96,25 +97,31 @@ class LyricsFinder(private val library: Library, private val lyrics: LyricsRepo,
         }
     }
 
-    /** False when nobody answered. */
-    private suspend fun look(track: Track): Boolean {
+    /** False when nobody answered, null when YouTube wants to be left alone. That is not counted against the song. */
+    private suspend fun look(track: Track): Boolean? {
         try {
             val result = lyrics.look(track)
             library.change(track.id) { it.copy(hasLyrics = result.lyrics?.synced == true, lyricSearch = if (result.complete) SEARCH else it.lyricSearch) }
             // Half an answer is good for now, but the song is asked about again.
-            if (!result.complete) session.update { it.missed(track.id) }
+            if (!result.complete) { if (refused(track)) return null else session.update { it.missed(track.id) } }
         } catch (_: IOException) {
+            if (refused(track)) return null
             session.update { it.missed(track.id) }
             return false
         }
         return true
     }
 
+    private suspend fun refused(track: Track) = (Http.youtube.waiting.first() != null).also { if (it) session.update { run -> run.copy(late = run.late + track.id) } }
+
     /** Another chance for the songs that failed, up to a point. */
     fun retry() = session.update { it.copy(failures = 0, skipped = emptySet()) }
 
     /** The same at the user's wish, so without a limit. */
-    fun resume() { session.value = LyricsRun() }
+    fun resume() {
+        Http.youtube.tryNow()
+        session.value = LyricsRun()
+    }
 
     fun lookAgain() {
         resume()

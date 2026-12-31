@@ -51,6 +51,8 @@ data class CoverStatus(
     val found: Int = 0,
     val missed: Int = 0,
     val hidden: Boolean = false,
+    /** Set while Lucy keeps quiet because YouTube refused to answer. */
+    val refusal: Pace.Refusal? = null,
 )
 
 val Track.lacksCover get() = kind == TrackKind.LOCAL && coverFile == null && coverUrl == null
@@ -83,7 +85,11 @@ class CoverFinder(
     private val context: Context, private val library: Library, private val catalog: Catalog,
     private val settings: JsonStore<Settings>, importer: Importer, private val scope: CoroutineScope,
 ) {
-    private data class Session(val paused: Boolean = false, val failures: Int = 0, val skipped: Set<String> = emptySet(), val videoFailures: Int = 0, val later: Set<String> = emptySet())
+    private data class Session(val paused: Boolean = false, val failures: Int = 0, val skipped: Set<String> = emptySet(), val videoFailures: Int = 0, val later: Set<String> = emptySet(),
+        /** Turns that came to nothing. Such songs go to the back, or a few stubborn ones would keep all others from ever getting a turn. */
+        val tries: Map<String, Int> = emptyMap()) {
+        fun missed(id: String) = copy(tries = tries + (id to (tries[id] ?: 0) + 1))
+    }
     /** YouTube's ordinary search refused. YouTube Music may still be answering. */
     private class VideoTrouble(cause: IOException) : IOException(cause)
     /** YouTube Music does not have it. The slow search through ordinary videos waits until every song had its first turn. */
@@ -103,7 +109,7 @@ class CoverFinder(
                 connection.value = if (c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) Net.FREE else Net.METERED
             }
         })
-        val turns = combine(library.store.state, settings.state, net, session, importer.progress) { data, s, net, session, import ->
+        val turns = combine(library.store.state, settings.state, net, session, combine(importer.progress, Http.youtube.waiting, ::Pair)) { data, s, net, session, (import, refusal) ->
             val todo = inOrder(data.tracks, session)
             val phase = when {
                 !s.autoCovers -> CoverPhase.OFF
@@ -111,16 +117,17 @@ class CoverFinder(
                 session.paused -> CoverPhase.PAUSED
                 net == Net.NONE -> CoverPhase.OFFLINE
                 net == Net.METERED && !s.coversOnMobile -> CoverPhase.NEEDS_WIFI
-                session.failures >= MAX_FAILURES -> CoverPhase.TROUBLE
+                refusal != null || session.failures >= MAX_FAILURES -> CoverPhase.TROUBLE
                 else -> CoverPhase.LOOKING
             }
-            show(phase, todo)
-            if (phase == CoverPhase.LOOKING) todo.take(AT_ONCE) else emptyList()
+            show(phase, todo, refusal)
+            if (phase == CoverPhase.LOOKING) todo.take(if (Http.youtube.careful) 1 else AT_ONCE) else emptyList()
         }
-        scope.launch(Dispatchers.IO) {
+        scope.launch(Dispatchers.IO + Patient) {
             while (true) {
                 val batch = turns.first { it.isNotEmpty() }
-                val answered = coroutineScope { batch.map { async { look(it) } }.awaitAll() }
+                val answered = coroutineScope { batch.map { async { look(it) } }.awaitAll() }.filterNotNull()
+                if (answered.isEmpty()) continue
                 // One bad answer is about that song. Only when all fail is YouTube, or the connection, in trouble.
                 session.update { it.copy(failures = if (answered.any { ok -> ok }) 0 else it.failures + 1) }
                 delay(PAUSE_MS)
@@ -137,8 +144,8 @@ class CoverFinder(
         }
     }
 
-    /** Deals with one song. False when nobody answered. */
-    private suspend fun look(track: Track): Boolean {
+    /** Deals with one song. False when nobody answered, null when YouTube wants to be left alone, which is not about the song. */
+    private suspend fun look(track: Track): Boolean? {
         try {
             val file = find(track)
             library.change(track.id) {
@@ -149,11 +156,18 @@ class CoverFinder(
             flow.update { if (file != null) it.copy(found = it.found + 1) else if (track.lacksCover) it.copy(missed = it.missed + 1) else it }
         } catch (_: NeedsVideo) {
             session.update { it.copy(later = it.later + track.id) }
+        } catch (_: SlowDown) {
+            session.update { it.missed(track.id) }
+            return null
         } catch (_: VideoTrouble) {
             // Only this song has to wait. The rest may well be on YouTube Music.
-            session.update { it.copy(videoFailures = it.videoFailures + 1, skipped = it.skipped + track.id) }
+            session.update { it.missed(track.id).copy(videoFailures = it.videoFailures + 1, skipped = it.skipped + track.id) }
         } catch (_: IOException) {
-            session.update { it.copy(skipped = it.skipped + track.id) }
+            session.update { it.missed(track.id).copy(skipped = it.skipped + track.id) }
+            return false
+        } catch (_: IllegalArgumentException) {
+            // Not the JSON it used to be.
+            session.update { it.missed(track.id).copy(skipped = it.skipped + track.id) }
             return false
         }
         return true
@@ -164,20 +178,24 @@ class CoverFinder(
         val todo = tracks.filter { it.wantsLook && it.id !in session.skipped }
         if (todo.size < 2) return todo
         val shared = tracks.filter { it.kind == TrackKind.LOCAL }.groupBy { fold(cleanTitle(it.title)) }.filterValues { same -> same.distinctBy { fold(it.artist) }.size > 1 }.values.flatten().mapTo(HashSet()) { it.id }
-        return todo.sortedBy { if (it.id in session.later) 4 else if (it.id in shared) 0 else if (it.nobody) 1 else if (it.lacksCover) 2 else 3 }
+        return todo.sortedBy { if (it.id in session.tries) 5 + session.tries.getValue(it.id) else if (it.id in session.later) 4 else if (it.id in shared) 0 else if (it.nobody) 1 else if (it.lacksCover) 2 else 3 }
     }
 
-    private fun show(phase: CoverPhase, todo: List<Track>) = flow.update { s ->
+    private fun show(phase: CoverPhase, todo: List<Track>, refusal: Pace.Refusal?) = flow.update { s ->
         val fresh = phase != s.phase
         // The totals belong to one run, and a run starts when there is work after a quiet spell.
         val start = fresh && phase == CoverPhase.LOOKING && s.phase == CoverPhase.IDLE
-        s.copy(phase = phase, current = todo.firstOrNull()?.title.orEmpty(), left = todo.size, hidden = s.hidden && !fresh, found = if (start) 0 else s.found, missed = if (start) 0 else s.missed)
+        s.copy(phase = phase, refusal = refusal, current = todo.firstOrNull()?.title.orEmpty(), left = todo.size, hidden = s.hidden && !fresh, found = if (start) 0 else s.found, missed = if (start) 0 else s.missed)
     }
 
     /** Another chance for the songs that failed. A search the user stopped stays stopped. */
     fun retry() = session.update { it.copy(failures = 0, skipped = emptySet(), videoFailures = 0) }
     fun pause() = session.update { it.copy(paused = true) }
-    fun resume() { session.value = Session() }
+    /** At the user's wish. What was learned about stubborn songs stays, or they would be first in line again. */
+    fun resume() {
+        Http.youtube.tryNow()
+        session.update { Session(tries = it.tries, later = it.later) }
+    }
     fun dismiss() = flow.update { it.copy(hidden = true) }
 
     fun lookAgain() {
@@ -203,13 +221,13 @@ class CoverFinder(
         val song = try {
             findSong(track, seen) { catalog.songs(it, track.duration) }
         } catch (e: HttpException) {
-            // Slow down when told to. Any other refusal still leaves the ordinary videos to try.
-            if (e.status == 429 || !track.lacksCover) throw e else null
+            // This still leaves the ordinary videos to try.
+            if (!track.lacksCover) throw e else null
         }
         // Before the cover, because looking for that can fail.
         (if (song != null) rightNames(track, song) else namesFromFile(track, seen.values))?.let { rename(track, it) }
         if (!track.coverIsOpen) return null
-        return song?.art?.let { saveArt(it) } ?: if (!track.lacksCover) null else if (track.id !in session.value.later) throw NeedsVideo() else try { findVideo(track) } catch (e: IOException) { throw VideoTrouble(e) }
+        return song?.art?.let { saveArt(it) } ?: if (!track.lacksCover) null else if (track.id !in session.value.later) throw NeedsVideo() else try { findVideo(track) } catch (e: SlowDown) { throw e } catch (e: IOException) { throw VideoTrouble(e) }
     }
 
     private suspend fun findVideo(track: Track): String? {
@@ -228,7 +246,8 @@ class CoverFinder(
     private suspend fun saveArt(url: String): String {
         val target = File(library.covers, "$MUSIC${UUID.nameUUIDFromBytes(url.toByteArray())}.jpg")
         if (target.exists()) return target.name
-        val raw = File(target.path + ".new")
+        // Two songs of one album can be here at the same time.
+        val raw = File.createTempFile("art", null, library.covers)
         try {
             Http.download(url, raw) {}
             val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }

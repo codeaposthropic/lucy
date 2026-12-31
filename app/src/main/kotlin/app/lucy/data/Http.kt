@@ -8,7 +8,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-class HttpException(val status: Int) : IOException("The server answered $status")
+/** @property retryAfter seconds the server asked to wait */
+class HttpException(val status: Int, val retryAfter: Long? = null) : IOException("The server answered $status")
 
 /** The few requests Lucy makes. No cookies are kept. Only "For you" sends anything about the user: a Google token to YouTube, and artist names to Deezer. */
 object Http {
@@ -39,7 +40,13 @@ object Http {
     }
 
     /** With [json] this is a POST carrying it. */
-    suspend fun text(url: String, headers: Map<String, String> = emptyMap(), limit: Int = 8_000_000, json: String? = null): String = withContext(Dispatchers.IO) {
+    suspend fun text(url: String, headers: Map<String, String> = emptyMap(), limit: Int = 8_000_000, json: String? = null): String =
+        if (url.startsWith("https://www.youtube.com/")) youtube.ask { load(url, headers, limit, json) } else load(url, headers, limit, json)
+
+    /** Shared by covers, names and lyrics. */
+    val youtube = Pace()
+
+    private suspend fun load(url: String, headers: Map<String, String>, limit: Int, json: String?): String = withContext(Dispatchers.IO) {
         val c = open(url, if (json == null) headers else headers + ("Content-Type" to "application/json"))
         try {
             if (json != null) {
@@ -47,7 +54,7 @@ object Http {
                 c.doOutput = true
                 c.outputStream.use { it.write(json.toByteArray()) }
             }
-            if (c.responseCode !in 200..299) throw HttpException(c.responseCode)
+            if (c.responseCode !in 200..299) throw HttpException(c.responseCode, c.getHeaderField("Retry-After")?.toLongOrNull())
             val out = java.io.ByteArrayOutputStream()
             c.inputStream.use { input ->
                 val buffer = ByteArray(16_384)

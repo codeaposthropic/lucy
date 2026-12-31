@@ -167,7 +167,7 @@ private fun CoverSettings() {
         CoverPhase.LOOKING -> "Working on it, ${c.left} left."
         CoverPhase.NEEDS_WIFI -> "${songs(c.left)} waiting for Wi-Fi."
         CoverPhase.OFFLINE -> "${songs(c.left)} waiting for a connection."
-        CoverPhase.TROUBLE -> "YouTube isn't answering. ${songs(c.left)} waiting."
+        CoverPhase.TROUBLE -> "${songs(c.left)} waiting. ${again(c)}" + (c.refusal?.let { " (YouTube: ${it.status})" } ?: "")
         CoverPhase.PAUSED -> "Stopped with ${songs(c.left)} to go."
         else -> if (unmatched > 0) "${songs(unmatched)} had no clear match on YouTube." else "Covers you pick yourself are never replaced."
     })

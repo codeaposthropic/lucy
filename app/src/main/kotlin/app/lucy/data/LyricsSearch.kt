@@ -134,6 +134,6 @@ class LyricsSearch(
         /** Seconds two recordings may differ and still be the same one. */
         const val CLOSE = 1.0
         const val MAX_HUNTS = 3
-        const val TRIES = 24
+        const val TRIES = 12
     }
 }
