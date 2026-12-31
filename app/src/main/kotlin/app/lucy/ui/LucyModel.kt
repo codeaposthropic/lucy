@@ -24,6 +24,7 @@ import app.lucy.core.ArtColor
 import app.lucy.core.EqPreset
 import app.lucy.core.EqSettings
 import app.lucy.core.Lyrics
+import app.lucy.core.needsLiningUp
 import app.lucy.core.SongName
 import app.lucy.core.Track
 import app.lucy.core.TrackKind
@@ -351,16 +352,34 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
     private fun timingId(n: Now) = if (n.video) n.track!!.id else n.mediaId!!
     fun lyricTime(position: Double): Double = now.value.let { if (it.track == null) 0.0 else app.timing(timingId(it)).lyricTime(position) }
 
+    /** True until someone has tapped the line they hear: for a clip, and for a file of another length than the lyrics were made for. */
+    fun needsTap(n: Now, l: Lyrics, s: Settings): Boolean {
+        val track = n.track ?: return false
+        return if (n.clip) track.id !in s.clipStarts else !n.video && l.needsLiningUp(track.duration) && track.id !in s.nudges
+    }
+
+    /** Makes a line the current one, wherever the song is now. */
+    fun lineUp(time: Double) {
+        val n = now.value
+        val track = n.track ?: return
+        if (n.clip) return tapLine(time)
+        // Zero would mean that nothing was lined up.
+        val ms = app.timing(timingId(n)).nudgeFor(time, position()).coerceIn(-MAX_NUDGE, MAX_NUDGE).let { if (it == 0) 1 else it }
+        app.settings.update { it.copy(nudges = it.nudges + (track.id to ms)) }
+    }
+
     /** In a clip the tapped line becomes the current one; anywhere else playback jumps to it. */
     fun tapLine(time: Double) {
         val n = now.value
         val track = n.track ?: return
+        val shown = (lyrics.value as? LyricState.Ready)?.lyrics
+        if (!n.clip && shown != null && needsTap(n, shown, app.settings.value)) return lineUp(time)
         if (n.clip) app.settings.update { it.copy(clipStarts = it.clipStarts + (track.id to app.timing(n.mediaId!!).aligned(time, position()).clipStart)) }
         else seek(app.timing(timingId(n)).seekFor(time))
     }
 
     fun nudge(track: Track, by: Int?) = app.settings.update {
-        val v = if (by == null) 0 else ((it.nudges[track.id] ?: 0) + by).coerceIn(-10_000, 10_000)
+        val v = if (by == null) 0 else ((it.nudges[track.id] ?: 0) + by).coerceIn(-MAX_NUDGE, MAX_NUDGE)
         it.copy(nudges = if (v == 0) it.nudges - track.id else it.nudges + (track.id to v))
     }
 
@@ -393,6 +412,9 @@ sealed interface Detail {
     data class OfPlaylist(val id: String) : Detail
     data class Smart(val kind: app.lucy.core.LibraryFilter) : Detail
 }
+
+/** Ten minutes, in milliseconds: enough for any intro. */
+private const val MAX_NUDGE = 600_000
 
 enum class Panel { ART, LYRICS, QUEUE }
 

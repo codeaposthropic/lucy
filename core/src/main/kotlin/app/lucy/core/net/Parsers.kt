@@ -1,5 +1,6 @@
 package app.lucy.core.net
 
+import app.lucy.core.LyricLine
 import app.lucy.core.Lyrics
 import app.lucy.core.Track
 import app.lucy.core.TrackKind
@@ -205,6 +206,54 @@ object YouTubeMusic {
         val duration = YouTube.parseClock(facts.last()) ?: return null
         val art = r["thumbnail"].at("musicThumbnailRenderer", "thumbnail", "thumbnails").arr()?.lastOrNull().at("url").str() ?: return null
         return VideoCandidate(r["playlistItemData"].at("videoId").str() ?: return null, columns[0], facts[0], duration, sized(art, 600), facts.getOrNull(facts.size - 2).orEmpty().takeIf { facts.size > 2 }.orEmpty())
+    }
+
+    // Lyrics take two steps: the song's page names its lyrics page, and that page has the lines.
+    const val NEXT = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false"
+    const val BROWSE = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
+
+    fun songRequest(videoId: String) =
+        """{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20261215.01.00","hl":"en"}},"videoId":${JsonPrimitive(videoId)},"isAudioOnly":true}"""
+
+    /** The website only gets the words. The times come with the answer meant for phones. */
+    fun lyricsRequest(page: String) =
+        """{"context":{"client":{"clientName":"ANDROID_MUSIC","clientVersion":"7.21.50","hl":"en"}},"browseId":${JsonPrimitive(page)}}"""
+
+    /** Null when the song has no lyrics tab. */
+    fun parseLyricsPage(body: String): String? = first(JSON.parseToJsonElement(body)) { o -> o["browseEndpoint"].at("browseId").str()?.takeIf { it.startsWith("MPLY") } }
+
+    /** [duration] is the length of the recording these lyrics belong to. */
+    fun parseLyrics(body: String, duration: Double): Lyrics? {
+        val root = JSON.parseToJsonElement(body)
+        val timed = first(root) { it["timedLyricsData"].arr() }.orEmpty()
+        class Line(val text: String, val start: Double?, val end: Double?)
+        val lines = timed.map { l ->
+            fun time(k: String) = l.at("cueRange", k).num()?.div(1000)
+            Line(l.at("lyricLine").str().orEmpty().trim().trim('♪', '♫').trim(), time("startTimeMilliseconds"), time("endTimeMilliseconds"))
+        }
+        if (lines.none { it.text.isNotEmpty() }) {
+            val words = first(root) { it["musicDescriptionShelfRenderer"].at("description", "runs").arr() }?.joinToString("") { it.at("text").str().orEmpty() }
+            return words?.let { parseLrc(it, SOURCE, duration) }?.copy(synced = false)
+        }
+        // Some songs only have their words here, without a single time.
+        if (lines.any { it.start == null }) return Lyrics(false, lines.map { LyricLine(0.0, it.text) }, SOURCE, duration)
+        val sorted = lines.sortedBy { it.start }
+        val out = ArrayList<LyricLine>()
+        for ((i, l) in sorted.withIndex()) {
+            out += LyricLine(l.start!!, l.text)
+            // A long break between two lines is shown as one, instead of leaving the last line lit.
+            val next = sorted.getOrNull(i + 1)?.start ?: duration
+            if (l.text.isNotEmpty() && l.end != null && l.end > l.start && next - l.end > 4) out += LyricLine(l.end, "")
+        }
+        return Lyrics(true, out, SOURCE, duration)
+    }
+
+    private const val SOURCE = "YouTube Music"
+
+    private fun <T : Any> first(e: JsonElement, pick: (JsonObject) -> T?): T? = when (e) {
+        is JsonObject -> pick(e) ?: e.values.firstNotNullOfOrNull { first(it, pick) }
+        is JsonArray -> e.firstNotNullOfOrNull { first(it, pick) }
+        else -> null
     }
 
     /** The size is part of Google's picture addresses: "...=w120-h120-l90-rj". */
