@@ -46,6 +46,7 @@ import app.lucy.core.TrackKind
 import app.lucy.core.coverName
 import app.lucy.core.isFull
 import app.lucy.data.CoverFinder
+import app.lucy.data.withCover
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -137,12 +138,23 @@ private fun Covers(track: Track) {
         value = null
         value = try {
             if (source == CoverSource.OFFICIAL) model.app.catalog.search(term, 25).distinctBy { it.coverUrl }
-            else model.app.catalog.videos(SongName("", term), track.duration, 12).map { Track(it.videoId, TrackKind.REMOTE, it.title, it.channel, coverUrl = CoverFinder.thumbnail(it.videoId)) }
+            else {
+                val want = SongName("", term)
+                val songs = try { model.app.catalog.songs(want, track.duration).distinctBy { it.art }.take(12) } catch (_: java.io.IOException) { emptyList() }
+                val videos = try { model.app.catalog.videos(want, track.duration, 12) } catch (e: java.io.IOException) { if (songs.isEmpty()) throw e else emptyList() }
+                // previewUrl carries the full-size art to the tap below.
+                (songs + videos).map { Track(it.videoId, TrackKind.REMOTE, it.title, it.channel, coverUrl = CoverFinder.preview(it), previewUrl = it.art) }
+            }
         } catch (_: java.io.IOException) { emptyList() }
     }
     Column(Modifier.padding(horizontal = 20.dp)) {
         Label("Choose a cover", Type.title, modifier = Modifier.padding(bottom = 12.dp))
         Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (s in CoverSource.entries) Choice(s.label, s == source) { source = s } }
+        val own = track.ownCover
+        if (own != null && own != track.coverFile) QuietButton("Put back the file's own cover", R.drawable.ic_file_music, Modifier.padding(bottom = 12.dp)) {
+            model.library.change(track.id) { it.withCover(own) }
+            model.sheet = null
+        }
         Field(query, "Album or song", icon = R.drawable.ic_search, onSubmit = { term = query }) { query = it }
         Spacer(Modifier.height(14.dp))
         when {
@@ -152,11 +164,11 @@ private fun Covers(track: Track) {
                 items(found!!) { c ->
                     val video = source == CoverSource.YOUTUBE
                     Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = "Use the cover of ${if (video) c.title else c.album}") {
-                        if (video) model.app.covers.use(track, c.id) { model.app.message("Couldn't load that cover. Check the connection.") }
+                        if (video) model.app.covers.use(track, c.id, c.previewUrl) { model.app.message("Couldn't load that cover. Check the connection.") }
                         else {
                             // The whole album gets it, because that is what a cover belongs to.
                             val ids = model.library.store.value.tracks.filter { it.id == track.id || app.lucy.core.sameAlbum(it, track) }.map { it.id }
-                            ids.forEach { id -> model.library.change(id) { it.copy(coverUrl = c.coverUrl, coverFile = null) } }
+                            ids.forEach { id -> model.library.change(id) { it.withCover(null, c.coverUrl) } }
                         }
                         model.sheet = null
                     }) {

@@ -38,9 +38,15 @@ object Http {
         }
     }
 
-    suspend fun text(url: String, headers: Map<String, String> = emptyMap(), limit: Int = 8_000_000): String = withContext(Dispatchers.IO) {
-        val c = open(url, headers)
+    /** With [json] this is a POST carrying it. */
+    suspend fun text(url: String, headers: Map<String, String> = emptyMap(), limit: Int = 8_000_000, json: String? = null): String = withContext(Dispatchers.IO) {
+        val c = open(url, if (json == null) headers else headers + ("Content-Type" to "application/json"))
         try {
+            if (json != null) {
+                c.requestMethod = "POST"
+                c.doOutput = true
+                c.outputStream.use { it.write(json.toByteArray()) }
+            }
             if (c.responseCode !in 200..299) throw HttpException(c.responseCode)
             val out = java.io.ByteArrayOutputStream()
             c.inputStream.use { input ->

@@ -80,7 +80,7 @@ class Library(context: Context, scope: CoroutineScope) {
         }
         File(lyrics, "${track.id}.lrc").delete()
         File(offline, "${track.id}.mp3").delete()
-        track.coverFile?.let { c -> if (store.value.tracks.none { it.coverFile == c }) File(covers, c).delete() }
+        for (c in listOfNotNull(track.coverFile, track.ownCover)) if (store.value.tracks.none { it.coverFile == c || it.ownCover == c }) File(covers, c).delete()
     }
 
     fun createPlaylist(name: String, ids: List<String> = emptyList()): Playlist {

@@ -35,9 +35,11 @@ fun coverName(track: Track): SongName? {
     return if (split.title.isNotEmpty() && (artist.isEmpty() || similarity(split.artist, artist) >= 0.5)) split else SongName(artist, title)
 }
 
-/** The best video that is surely this song, or null. */
-fun pickCover(found: List<VideoCandidate>, want: SongName, duration: Double): VideoCandidate? =
-    rankCandidates(found, want, duration).firstOrNull { isSameSong(it, want, duration) }
+/** The best result that is surely this song, or null. The one from [album] wins over a single or a compilation. */
+fun pickCover(found: List<VideoCandidate>, want: SongName, duration: Double, album: String = ""): VideoCandidate? {
+    val sure = rankCandidates(found, want, duration).filter { isSameSong(it, want, duration) }
+    return sure.firstOrNull { similarity(it.album, album) >= 0.6 } ?: sure.firstOrNull()
+}
 
 private fun isSameSong(c: VideoCandidate, want: SongName, duration: Double): Boolean {
     if (hasSurprise(c.title, want.title)) return false
