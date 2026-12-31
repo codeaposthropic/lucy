@@ -7,6 +7,7 @@ import app.lucy.core.VideoCandidate
 import app.lucy.core.net.Audius
 import app.lucy.core.net.ITunes
 import app.lucy.core.net.YouTube
+import app.lucy.core.net.YouTubeMusic
 import app.lucy.core.rankCandidates
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -59,6 +60,13 @@ class Catalog(private val youtubeKey: () -> String) {
             list.ifEmpty { throw NoVideosException() }
         }
         return rankCandidates(found, song, duration).take(limit)
+    }
+
+    /** The same song on YouTube Music, with album art. Empty when it has none. */
+    suspend fun songs(song: SongName, duration: Double?): List<VideoCandidate> {
+        val query = "${song.artist} ${song.title}".trim()
+        val found = cached("m:$query", 6 * 60) { YouTubeMusic.parse(Http.text(YouTubeMusic.URL, mapOf("User-Agent" to Http.DESKTOP), json = YouTubeMusic.request(query))) }
+        return rankCandidates(found, song, duration)
     }
 
     private suspend fun byApi(query: String, key: String): List<VideoCandidate> {

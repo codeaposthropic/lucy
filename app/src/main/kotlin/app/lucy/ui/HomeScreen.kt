@@ -145,9 +145,9 @@ fun CoverCard(modifier: Modifier = Modifier) {
     val s by covers.status.collectAsState()
     if (s.hidden) return
     val (title, note) = when (s.phase) {
-        CoverPhase.LOOKING -> "Finding covers on YouTube" to s.current
-        CoverPhase.NEEDS_WIFI -> "${songs(s.left)} without a cover" to "Lucy finds them on YouTube once you're on Wi-Fi."
-        CoverPhase.TROUBLE -> "YouTube isn't answering" to "${songs(s.left)} still without a cover. Lucy tries again next time."
+        CoverPhase.LOOKING -> "Finding covers on YouTube Music" to s.current
+        CoverPhase.NEEDS_WIFI -> "Covers for ${songs(s.left)}" to "Lucy gets them from YouTube Music once you're on Wi-Fi."
+        CoverPhase.TROUBLE -> "YouTube isn't answering" to "${songs(s.left)} still to do. Lucy tries again next time."
         CoverPhase.IDLE -> if (s.found + s.missed == 0) return else
             (if (s.found == 0) "No covers found" else if (s.found == 1) "Added 1 cover" else "Added ${s.found} covers") to
                 if (s.missed == 0) "From YouTube, saved on this phone." else "${songs(s.missed)} had no clear match. Pick one with Change cover in the song's menu."
