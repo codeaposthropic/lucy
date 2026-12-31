@@ -64,7 +64,7 @@ class Downloads(private val library: Library, private val lyrics: LyricsRepo, pr
                     runCatching { Http.download(art, File(library.covers, name)) {}; name }.getOrNull()
                 }
                 library.change(track.id) { it.copy(uri = Uri.fromFile(file).toString(), fileSize = file.length(), coverFile = cover ?: it.coverFile) }
-                // Lyrics are kept too when LRCLIB has them. A song without lyrics is still a finished download.
+                // Lyrics are kept too when there are any. A song without lyrics is still a finished download.
                 runCatching { lyrics.find(track) }.getOrNull()?.let { l -> library.change(track.id) { it.copy(hasLyrics = l.synced) } }
             } catch (e: java.io.IOException) {
                 message("Couldn't save ${track.title}. Check the connection and try again.")

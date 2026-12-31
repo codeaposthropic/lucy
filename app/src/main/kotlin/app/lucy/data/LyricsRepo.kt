@@ -1,71 +1,58 @@
 package app.lucy.data
 
 import app.lucy.core.Lyrics
+import app.lucy.core.SAVED
 import app.lucy.core.Track
 import app.lucy.core.TrackKind
-import app.lucy.core.cleanTitle
 import app.lucy.core.dsp.DemoSynth
-import app.lucy.core.net.LrcLib
 import app.lucy.core.parseLrc
+import app.lucy.core.parseSavedLrc
+import app.lucy.core.toLrc
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
-/** Looks in the .lrc or embedded text saved at import, then on disk from last time, then on LRCLIB. */
-class LyricsRepo(private val folder: File) {
+/** Looks in the .lrc or embedded text saved at import, then on disk from last time, then online. */
+class LyricsRepo(private val folder: File, private val search: LyricsSearch) {
     private val memory = ConcurrentHashMap<String, Lyrics>()
+    private val turns = ConcurrentHashMap<String, Mutex>()
 
     /** Null means there are none. Throws when offline, so the caller can offer a retry. */
     suspend fun find(track: Track): Lyrics? = withContext(Dispatchers.IO) {
-        memory[track.id]?.let { return@withContext it }
-        val found = when {
-            track.kind == TrackKind.DEMO -> DemoSynth.lyrics(track.id)
-            else -> {
-                val file = File(folder, "${track.id}.lrc")
-                if (file.exists()) parseLrc(file.readText(), "Saved") else online(track)?.also { save(track.id, it) }
-            }
-        }
-        found?.also { memory[track.id] = it }
+        // The player, the lock screen and the background search may all want the same song at once.
+        turns.getOrPut(track.id) { Mutex() }.withLock { memory[track.id] ?: load(track)?.also { memory[track.id] = it } }
     }
 
-    private suspend fun online(track: Track): Lyrics? {
-        val title = cleanTitle(track.title)
-        val base = "https://lrclib.net/api"
-        // The exact lookup matches the recording's length within two seconds.
-        if (track.duration > 0) {
-            try {
-                val url = "$base/get?track_name=${Http.enc(title)}&artist_name=${Http.enc(track.artist)}" +
-                    (if (track.album.isNotEmpty()) "&album_name=${Http.enc(track.album)}" else "") + "&duration=${track.duration.roundToInt()}"
-                LrcLib.parseOne(Http.text(url))?.let { if (it.synced) return it }
-            } catch (e: HttpException) {
-                if (e.status != 404 && e.status != 400) throw e
-            }
+    private suspend fun load(track: Track): Lyrics? {
+        if (track.kind == TrackKind.DEMO) return DemoSynth.lyrics(track.id)
+        val file = File(folder, "${track.id}.lrc")
+        val saved = if (file.exists()) parseSavedLrc(file.readText()) else null
+        // Before 1.6 Lucy only knew one source and kept bare words when their times were in doubt. Those deserve another look.
+        if (saved != null && (saved.synced || saved.source != SAVED)) return saved
+        val result = try {
+            search.find(track)
+        } catch (e: IOException) {
+            return saved ?: throw e
         }
-        val found = LrcLib.parseSearch(Http.text("$base/search?track_name=${Http.enc(title)}&artist_name=${Http.enc(track.artist)}"), track.duration) ?: return null
-        // Timing from a very different edit would be wrong all the way through; keep the words only.
-        val length = found.duration
-        return if (found.synced && track.duration > 0 && length != null && abs(length - track.duration) > 12) found.copy(synced = false) else found
+        val found = result.lyrics ?: return saved
+        // Bare words from half a search are shown, but not kept.
+        if (found.synced || result.complete) save(track.id, found.toLrc())
+        return found
     }
 
-    private fun save(id: String, lyrics: Lyrics) = try {
-        File(folder, "$id.lrc").writeText(toLrc(lyrics))
+    private fun save(id: String, text: String) = try {
+        File(folder, "$id.lrc").writeText(text)
     } catch (_: IOException) {
     }
 
     fun import(id: String, text: String): Boolean {
-        val lyrics = parseLrc(text, "Saved") ?: return false
+        val lyrics = parseLrc(text, SAVED) ?: return false
         File(folder, "$id.lrc").writeText(text)
         memory[id] = lyrics
         return true
-    }
-
-    companion object {
-        fun toLrc(l: Lyrics) = l.lines.joinToString("\n") {
-            if (!l.synced) it.text else "[%02d:%05.2f]%s".format(java.util.Locale.ROOT, (it.time / 60).toInt(), it.time % 60, it.text)
-        }
     }
 }

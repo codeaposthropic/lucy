@@ -27,7 +27,10 @@ data class Settings(
     val youtubeKey: String = "",
     /** Look up covers on YouTube for files that have none. */
     val autoCovers: Boolean = true,
+    /** Covers and lyrics both follow this one. */
     val coversOnMobile: Boolean = false,
+    /** Fetch lyrics ahead of time for the songs on this phone. */
+    val autoLyrics: Boolean = true,
     /** Per track lyric nudge in milliseconds. */
     val nudges: Map<String, Int> = emptyMap(),
     /** Per clip: where in the song it starts, learned from tapping a line. */

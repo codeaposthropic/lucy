@@ -145,6 +145,17 @@ suspend fun findSong(track: Track, search: suspend (SongName) -> List<VideoCandi
 }
 
 /**
+ * [song] and the other cuts of it in [found], closest to [duration] first. The film, album and single
+ * versions of a song share a title and a singer, and each has lyrics timed to its own length.
+ */
+fun cutsOf(song: VideoCandidate, found: Collection<VideoCandidate>, duration: Double): List<VideoCandidate> {
+    fun title(c: VideoCandidate) = normalise(c.title.replace(BRACKETED, " ")).ifEmpty { normalise(c.title) }
+    fun credits(c: VideoCandidate) = c.channel.split(ARTIST_BREAK).map(::normalise).filter { it.isNotEmpty() }.toSet()
+    val same = found.filter { it.videoId != song.videoId && title(it) == title(song) && credits(it).any(credits(song)::contains) && !hasSurprise(it.title, song.title) }
+    return (listOf(song) + same).sortedBy { if (duration > 0) abs(it.duration - duration) else 0.0 }
+}
+
+/**
  * The names a file should have had, when [song] shows that its own are the wrong way round or that the
  * singer is hidden in the title. Null when the names are fine, or when the file never mentions the singer.
  */
