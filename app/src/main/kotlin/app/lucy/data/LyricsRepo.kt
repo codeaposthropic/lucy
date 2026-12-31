@@ -15,9 +15,14 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 
 /** Looks in the .lrc or embedded text saved at import, then on disk from last time, then online. */
-class LyricsRepo(private val folder: File, private val search: LyricsSearch) {
+class LyricsRepo(
+    private val folder: File, private val search: LyricsSearch,
+    /** Called when a song's lyrics make way for ones with other times, so that an old correction does not spoil them. */
+    private val retimed: (String) -> Unit = {},
+) {
     private val memory = ConcurrentHashMap<String, Lyrics>()
     private val turns = ConcurrentHashMap<String, Mutex>()
 
@@ -30,23 +35,33 @@ class LyricsRepo(private val folder: File, private val search: LyricsSearch) {
     private suspend fun load(track: Track): Lyrics? {
         if (track.kind == TrackKind.DEMO) return DemoSynth.lyrics(track.id)
         val file = File(folder, "${track.id}.lrc")
-        val saved = if (file.exists()) parseSavedLrc(file.readText()) else null
+        val text = if (file.exists()) file.readText() else null
+        val saved = text?.let(::parseSavedLrc)
+        // Before 1.9 Lucy did not know that videos have lyrics of their own.
+        val doubtful = saved?.duration != null && track.duration > 0 && abs(saved.duration!! - track.duration) > 1 && STAMP !in text!!
         // Before 1.6 Lucy only knew one source and kept bare words when their times were in doubt. Those deserve another look.
-        if (saved != null && (saved.synced || saved.source != SAVED)) return saved
+        if (saved != null && !doubtful && (saved.synced || saved.source != SAVED)) return saved
         val result = try {
             search.find(track)
         } catch (e: IOException) {
             return saved ?: throw e
         }
         val found = result.lyrics ?: return saved
+        // Never trade times for bare words.
+        if (saved?.synced == true && !found.synced) return saved
+        if (saved?.synced == true && saved.duration != found.duration) retimed(track.id)
         // Bare words from half a search are shown, but not kept.
-        if (found.synced || result.complete) save(track.id, found.toLrc())
+        if (found.synced || result.complete) save(track.id, STAMP + "\n" + found.toLrc())
         return found
     }
 
     private fun save(id: String, text: String) = try {
         File(folder, "$id.lrc").writeText(text)
     } catch (_: IOException) {
+    }
+
+    private companion object {
+        const val STAMP = "[lucysearch:2]"
     }
 
     fun import(id: String, text: String): Boolean {

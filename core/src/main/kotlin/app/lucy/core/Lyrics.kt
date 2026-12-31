@@ -64,10 +64,11 @@ data class LyricTiming(val nudgeMs: Int = 0, val latencyMs: Int = 0, val clipSta
 }
 
 /**
- * True when the lyrics were timed to a recording of clearly another length, such as the album version
- * of a song whose file came from its video. They only follow along after being lined up by ear.
+ * True when the lyrics were timed to a recording of another length, such as the album version of a song
+ * whose file came from its video. An intro makes them run ahead by just as much, and nothing tells an intro
+ * from a longer ending, so they only follow along after being lined up by ear.
  */
-fun Lyrics.needsLiningUp(songLength: Double): Boolean = synced && duration != null && songLength > 0 && abs(duration - songLength) > 12
+fun Lyrics.needsLiningUp(songLength: Double): Boolean = synced && duration != null && songLength > 0 && abs(duration - songLength) > 2
 
 private val ORIGIN = Regex("""^\[lucysource:(.*)]$""", RegexOption.MULTILINE)
 private val LENGTH = Regex("""^\[lucylength:([\d.]+)]$""", RegexOption.MULTILINE)
