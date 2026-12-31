@@ -25,6 +25,9 @@ data class Settings(
     val playOverOthers: Boolean = true,
     val lockScreenLyrics: Boolean = true,
     val youtubeKey: String = "",
+    /** Look up covers on YouTube for files that have none. */
+    val autoCovers: Boolean = true,
+    val coversOnMobile: Boolean = false,
     /** Per track lyric nudge in milliseconds. */
     val nudges: Map<String, Int> = emptyMap(),
     /** Per clip: where in the song it starts, learned from tapping a line. */

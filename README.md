@@ -6,6 +6,7 @@ A free music player for Android. No ads, no accounts, no tracking.
 - 10-band EQ with bass and air shelves, true-peak limiter, ReplayGain, crossfade and gapless albums
 - Synced lyrics from `.lrc` files or LRCLIB, kept on the phone after the first time
 - Discover: full songs from Audius that play in the background and can be downloaded when the artist allows it
+- Covers from YouTube for songs on the phone that have none, found by title, artist and length and kept offline
 - YouTube songs in the official player with synced lyrics. Its rules apply: the video stays visible, playback pauses with the screen off, and the sound does not go through the EQ
 
 ## Install

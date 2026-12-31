@@ -137,6 +137,7 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
 
     private fun show(next: Now) {
         val changed = next.mediaId != now.value.mediaId || next.video != now.value.video
+        val before = now.value.track
         now.value = next
         val track = next.track
         if (track == null) { lyrics.value = LyricState.Idle; return }
@@ -145,7 +146,7 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
             tint(track)
             app.analyzer.want(track)
             next.queue.getOrNull(next.index + 1)?.let(library::find)?.let(app.analyzer::want)
-        }
+        } else if (before?.coverFile != track.coverFile || before?.coverUrl != track.coverUrl) tint(track)
     }
 
     private fun tint(track: Track) = viewModelScope.launch {
