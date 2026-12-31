@@ -45,6 +45,8 @@ data class Track(
     val coverSearch: Int = 0,
     /** The cover the file came with, kept so it can be put back. */
     val ownCover: String? = null,
+    /** The user typed or swapped the names, so the search leaves them alone. */
+    val namesByHand: Boolean = false,
     /** 30 second clip of a catalogue track. */
     val previewUrl: String? = null,
     /** Full song from the free catalogue. */
