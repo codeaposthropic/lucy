@@ -177,6 +177,8 @@ class TextTest {
         assertEquals("film", pickByName(listOf(film), swapped.copy(artist = "Unknown artist", title = "Mere Mehboob Mere Sanam 4K HDR Video Udit Narayan Alka Yagnik", fileName = null))?.videoId)
         assertNull(pickByName(listOf(cover), swapped))
         assertTrue(coverQueries(swapped).none { "4K" in it }, coverQueries(swapped).toString())
+        // Long searches are answered unreliably.
+        assertTrue("Harrdy Sandhu Bijlee Bijlee" in coverQueries(rip("Harrdy Sandhu", "Bijlee Bijlee ft Palak Tiwari Jaani B Praak", "Harrdy Sandhu - Bijlee Bijlee ft Palak Tiwari Jaani B Praak", 170.0)))
         // Another song by the same singer whose title is only part of the name.
         assertNull(pickByName(listOf(VideoCandidate("x", "Shape", "Ed Sheeran", 230, "art"), VideoCandidate("y", "Ed Sheeran", "Ed Sheeran", 234, "art")), rip("Ed Sheeran", "Shape of You", "Ed Sheeran - Shape of You", 234.0)))
         assertEquals(emptyList(), coverQueries(rip("Unknown artist", "AUD-20240101-WA0003", "AUD-20240101-WA0003", 60.0)))
@@ -187,13 +189,18 @@ class TextTest {
     @Test fun `puts swapped names right`() {
         fun song(title: String, artist: String) = VideoCandidate("v", title, artist, 180, "art")
         val mai = song("Banjaara Mai Tera", "Banjaare & Roni")
-        assertEquals(SongName("Banjaare & Roni", "Banjaara Mai Tera"), rightNames(file("Banjaare (Official Video)", "Banjaara Mai Tera", 178.0), mai))
+        assertEquals(SongName("Banjaare", "Banjaara Mai Tera"), rightNames(file("Banjaare (Official Video)", "Banjaara Mai Tera", 178.0), mai))
         assertEquals("Mere Mehboob Mere Sanam", rightNames(file("4K HDR Video Udit Narayan, Alka Yagnik", "Mere Mehboob Mere Sanam", 327.0), song("Mere Mehboob Mere Sanam", "Udit Narayan, Alka Yagnik"))?.title)
         assertEquals(SongName("Swaroop Raj Acharya", "Bal Garera"), rightNames(file("Bal Garera by Swaroop Raj Acharya", "Unknown artist", 396.0), song("Bal Garera", "Swaroop Raj Acharya")))
-        // Right already, or no proof of who sings it.
-        assertNull(rightNames(file("back to friends (official audio)", "sombr", 200.0), song("back to friends", "sombr")))
+        assertEquals(SongName("sombr", "back to friends"), rightNames(file("back to friends (official audio)", "sombr", 200.0), song("back to friends", "sombr")))
+        // The file never says who sings it, or names the film or the uploader.
+        assertEquals(SongName("Banjaare & Roni", "Banjaara Mai Tera"), rightNames(file("Banjaara Mai Tera", "Unknown artist", 178.0), mai))
+        assertEquals("Vishal Mishra", rightNames(file("Kaise Hua", "T Series", 230.0), song("Kaise Hua", "Vishal Mishra"))?.artist)
+        assertEquals(SongName("Sachet-Parampara", "Bekhayali"), rightNames(file("Bekhayali Full Song Kabir Singh Sachet Parampara", "Unknown artist", 371.0), song("Bekhayali (Arijit Singh Version) [From \"Kabir Singh\"]", "Arijit Singh & Sachet-Parampara")))
+        // Fine as they are.
+        assertNull(rightNames(file("Back In Black", "AC DC", 255.0), song("Back In Black", "AC/DC")))
+        assertNull(rightNames(file("Kaise Hua (Live)", "T Series", 230.0), song("Kaise Hua", "Vishal Mishra")))
         assertNull(rightNames(file("Banjaara Mai Tera", "Banjaare", 178.0), mai))
-        assertNull(rightNames(file("Banjaara Mai Tera", "Unknown artist", 178.0), mai))
         assertNull(rightNames(file("Baby", "Baby", 178.0), song("Baby", "Baby")))
     }
 

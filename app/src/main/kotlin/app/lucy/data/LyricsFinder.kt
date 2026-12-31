@@ -22,7 +22,7 @@ private const val SEARCH = 1
 /** A song whose audio is on this phone, so its lyrics should be too. */
 private val Track.isKept get() = kind != TrackKind.DEMO && uri != null
 val Track.lacksLyrics get() = isKept && !hasLyrics && lyricSearch >= SEARCH
-private val Track.wantsLyrics get() = isKept && !hasLyrics && lyricSearch < SEARCH
+internal val Track.wantsLyrics get() = isKept && !hasLyrics && lyricSearch < SEARCH
 
 /** Fetches lyrics for the songs on the phone ahead of time, one by one, so that they also follow along offline. */
 class LyricsFinder(private val library: Library, private val lyrics: LyricsRepo, settings: JsonStore<Settings>, covers: CoverFinder, importer: Importer, scope: CoroutineScope) {

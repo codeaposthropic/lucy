@@ -169,7 +169,7 @@ private fun CoverSettings() {
         CoverPhase.PAUSED -> "Stopped with ${songs(c.left)} to go."
         else -> if (unmatched > 0) "${songs(unmatched)} had no clear match on YouTube." else "Covers you pick yourself are never replaced."
     })
-    SwitchRow("Find covers on YouTube", "Album art from YouTube Music for the songs on this phone. A clear match also corrects swapped song and artist names. Lucy sends the song's name and artist, and keeps the picture for offline.", s.autoCovers) { on -> model.app.settings.update { it.copy(autoCovers = on) } }
+    SwitchRow("Find covers on YouTube", "Album art from YouTube Music for the songs on this phone. A clear match also corrects the song and artist names. Goes on with Lucy closed, whenever Android allows it. Lucy sends the song's name and artist, and keeps the picture for offline.", s.autoCovers) { on -> model.app.settings.update { it.copy(autoCovers = on) } }
     if (s.autoCovers) {
         SwitchRow("Also on mobile data", "For covers and lyrics. Otherwise Lucy waits for Wi-Fi.", s.coversOnMobile) { on -> model.app.settings.update { it.copy(coversOnMobile = on) } }
         if (c.phase == CoverPhase.PAUSED || c.phase == CoverPhase.TROUBLE) QuietButton("Continue", R.drawable.ic_image, Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { model.app.covers.resume() }
