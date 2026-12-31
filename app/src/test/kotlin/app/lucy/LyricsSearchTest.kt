@@ -112,4 +112,24 @@ class LyricsSearchTest {
         assertEquals("From YouTube", LyricsRepo(folder, offline).find(file)!!.lines[0].text)
         folder.deleteRecursively(); Unit
     }
+
+    @Test fun `urdu lyrics give way to ones in known letters`() = runBlocking {
+        val folder = Files.createTempDirectory("lyrics").toFile()
+        val saved = File(folder, "f.lrc").apply { writeText("[lucysource:YouTube Music]\n[lucylength:178.0]\n[00:01.00]تیرے پیار میں") }
+        val urdu = timed.replace("From YouTube", "تیرے پیار میں")
+        val retimed = ArrayList<String>()
+        // Nothing better: the old lyrics stay as they came, are shown in Hindi letters, and are not looked up again.
+        assertEquals("तेरे प्यार में", LyricsRepo(folder, search(lyrics = urdu) { "none" }, retimed::add).find(file)!!.lines[0].text)
+        assertTrue("تیرے پیار میں" in saved.readText())
+        calls.clear()
+        assertEquals(1.0, LyricsRepo(folder, search(), retimed::add).find(file)!!.lines[0].time); assertTrue(calls.isEmpty() && retimed.isEmpty())
+        // A version for another length is no better.
+        saved.writeText("[lucysource:YouTube Music]\n[lucylength:178.0]\n[00:01.00]تیرے پیار میں")
+        assertEquals("तेरे प्यार में", LyricsRepo(folder, search(listOf(song.copy(duration = 200))) { "none" }, retimed::add).find(file)!!.lines[0].text)
+        // LRCLIB knows it in Hindi letters.
+        saved.writeText("[lucysource:YouTube Music]\n[lucylength:178.0]\n[00:01.00]تیرے پیار میں")
+        val lrclib = search(lyrics = urdu) { """{"duration":178,"syncedLyrics":"[00:01.00]तेरे प्यार में हम"}""" }
+        assertEquals("तेरे प्यार में हम", LyricsRepo(folder, lrclib, retimed::add).find(file)!!.lines[0].text)
+        assertTrue(retimed.isEmpty())
+    }
 }

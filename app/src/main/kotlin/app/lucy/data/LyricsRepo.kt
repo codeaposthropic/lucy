@@ -51,6 +51,12 @@ class LyricsRepo(
             return saved ?: throw e
         }
         val found = result.lyrics ?: return saved
+        // Lyrics that fit are only traded for ones that fit as well and need no change of letters.
+        val better = found.synced && !found.isUrdu && (track.duration <= 0 || found.duration?.let { abs(it - track.duration) <= 2 } == true)
+        if (urdu && !doubtful && saved!!.synced && !better) {
+            if (result.complete) save(track.id, STAMP + "\n" + text)
+            return saved
+        }
         // Never trade times for bare words.
         if (saved?.synced == true && !found.synced) return saved
         if (saved?.synced == true && saved.duration != found.duration) retimed(track.id)
