@@ -21,6 +21,7 @@ import app.lucy.audio.PlaybackService
 import app.lucy.audio.SleepTimer
 import app.lucy.core.Album
 import app.lucy.core.ArtColor
+import app.lucy.core.Artist
 import app.lucy.core.EqPreset
 import app.lucy.core.EqSettings
 import app.lucy.core.Lyrics
@@ -82,6 +83,10 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
     var panel by mutableStateOf(Panel.ART)
     var sheet by mutableStateOf<Sheet?>(null)
     var search by mutableStateOf("")
+    /** The pages opened in Discover, the visible one last. */
+    var artists by mutableStateOf(emptyList<Artist>())
+    /** The sections of a search that show all they have. A new search folds them again. */
+    var unfolded by mutableStateOf(emptySet<String>())
     var sharedLink by mutableStateOf<String?>(null)
 
     private var controller: MediaController? = null
@@ -399,6 +404,7 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
     fun sleepIn(minutes: Int?) { app.bus.sleep.value = minutes?.let { SleepTimer(SystemClock.elapsedRealtime() + it * 60_000L, false) } }
     fun sleepAtEnd() { app.bus.sleep.value = SleepTimer(null, true) }
 
+    fun open(artist: Artist) { if (artists.lastOrNull()?.id != artist.id) artists = artists + artist; tab = Tab.DISCOVER }
     fun open(album: Album) { detail = Detail.OfAlbum(album.key) }
 
     override fun onCleared() {

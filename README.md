@@ -8,6 +8,8 @@ A free music player for Android. No ads, no tracking, and no account needed. Con
 - Songs that are in the library twice, with the same title, artist and sound, are removed by themselves. The better file stays, and the other goes to the phone's trash
 - 10-band EQ with bass and air shelves, true-peak limiter, ReplayGain, crossfade and gapless albums
 - Synced lyrics from `.lrc` files, YouTube Music or LRCLIB, fetched ahead of time for the songs on the phone so they work offline. Hold a line to line it up with what you hear
+- Discover finds any artist, label or channel on YouTube and their songs, also with typing mistakes. Each has a page with all songs, uploads and similar artists
+- New artists close to the ones in your library, and new songs from labels and channels that present them
 - Discover: full songs from Audius that play in the background and can be downloaded when the artist allows it
 - Free Creative Commons albums from the Internet Archive's netlabels, all downloadable, and a filter that shows only songs that can be kept
 - For you: new songs based on your YouTube likes, the latest music from channels you follow, and your liked songs ([set-up](docs/google-sign-in.md)). Likes and dislikes from Spotify can shape it too ([how](docs/spotify.md))

@@ -81,6 +81,50 @@ class TextTest {
         assertEquals(JobStage.FAILED, SyncJob("1", "a", 1, 1, JobStage.VERIFYING).step(1, corrupt = true).stage)
     }
 
+    @Test fun `a search finds who and what was typed`() {
+        fun a(name: String, note: String = "", id: String = name) = Artist(id, name, note)
+        assertTrue(sameName("me suicide sheep", "MrSuicideSheep")); assertTrue(sameName("jamsy", "Jamesy")); assertTrue(!sameName("jamesy", "Jesse James")); assertTrue(!sameName("adele", "")); assertTrue(!sameName("sza", "sia"))
+        assertEquals(2.38e6, a("x", "2.38M monthly audience").audience, 1.0); assertEquals(446.0, a("x", "446 subscribers").audience)
+        // Namesakes by audience; a loosely related artist only when YouTube puts it first; a channel only when it is new.
+        val music = listOf(a("Casual", "224 subscribers", "small"), a("Casual", "4.2M subscribers", "big"), a("Other", "9M subscribers"))
+        assertEquals(listOf("big", "small", "radio"), pickArtists("casual", music, listOf(a("Casual", "1 subscriber", "copy"), a("Casual Radio", "5K subscribers", "radio"), a("Casual Tiny", "5 subscribers", "tiny"))).map { it.id })
+        assertEquals(listOf("Singer"), pickArtists("some song", listOf(a("Singer"), a("Producer")), emptyList()).map { it.name })
+        assertEquals(listOf("Singer", "Producer"), pickArtists("song producer singer", listOf(a("Singer"), a("Producer")), emptyList()).map { it.name })
+        fun v(title: String, by: String, s: Int = 200) = VideoCandidate("$title|$by", title, by, s)
+        assertEquals("Band", searchedArtist("band", listOf(a("Band")), listOf(v("Tune", "Band")))?.name); assertNull(searchedArtist("band tune", listOf(a("Band")), listOf(v("Tune", "Band"))))
+        // "Hello" by a star, not by whoever is called Hello.
+        assertNull(searchedArtist("hello", listOf(a("Hello", "20 subscribers")), listOf(v("Hello", "Star"))))
+
+        fun apple(title: String, artist: String, s: Double = 200.0) = Track("r$title", TrackKind.REMOTE, title, artist, duration = s, previewUrl = "clip")
+        // Apple lends its clip instead of listing a song twice, and what it guesses is left out.
+        val songs = mergeSongs("band tune", listOf(v("Other", "Band").asSong(), v("Tune", "Band & Guest").asSong()), listOf(apple("Wrong", "Nobody"), apple("Tune", "Band", 203.0), apple("Tune Two", "Band")))
+        assertEquals(listOf("Tune", "Tune Two", "Other"), songs.map { it.title }); assertEquals(listOf("clip", "clip", null), songs.map { it.previewUrl })
+        assertNull(mergeSongs("tune", listOf(v("Tune (Live)", "Band").asSong()), listOf(apple("Tune", "Band")))[0].previewUrl)
+        val videos = onlyVideos(listOf(v("Band - Tune (Official Video)", "Uploads").asUpload("Uploads"), v("New Kid - First Try", "Uploads").asUpload("Uploads")), songs)
+        fun Track.both() = "$artist|$title"
+        assertEquals("New Kid|First Try", videos.single().both()); assertEquals("Band|Tune", v("Tune - Band", "Band").asUpload("Band").both())
+        assertEquals(listOf("Band|Tune", "Band|Tune", "Label|Tune - Film"), listOf("Band - Tune", "Tune - Band", "Tune - Film").map { v(it, "Label").asVideo(listOf(a("Band"))).both() })
+        assertTrue(Found(emptyList(), songs, emptyList()).fits("bands tune")); assertTrue(!Found(emptyList(), songs, emptyList()).fits("asdkjh")); assertTrue(Found(emptyList(), songs, emptyList()).fits("सुशान्त"))
+        assertTrue(names("Beyonce - Halo lyrics", apple("Halo", "Beyoncé"))); assertTrue(!names("jamesy", apple("ALL GOLD", "Trinidad James"))); assertTrue(!names("", songs[0]))
+    }
+
+    @Test fun `reads artist pages and channels`() {
+        fun runs(s: String) = """{"runs":[{"text":"$s"}]}"""
+        fun flex(s: String) = """{"musicResponsiveListItemFlexColumnRenderer":{"text":${runs(s)}}}"""
+        val art = """{"x":{"thumbnail":{"thumbnails":[{"url":"https://x/a=w60-h60-l90-rj"},{"url":"https://x/a=w120-h120-l90-rj"}]}}}"""
+        fun go(id: String) = """"navigationEndpoint":{"browseEndpoint":{"browseId":"$id"}}"""
+        val people = """[{"musicResponsiveListItemRenderer":{${go("UC1")},"thumbnail":$art,"flexColumns":[${flex("Band")},${flex("Artist • 2M monthly audience")}]}},{"musicResponsiveListItemRenderer":{${go("MPRE1")},"flexColumns":[${flex("An album")}]}}]"""
+        assertEquals(listOf(Artist("UC1", "Band", "2M monthly audience", "https://x/a=w400-h400-l90-rj")), YouTubeArtists.parseArtists(people))
+        val song = """{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"v1"},"thumbnail":$art,"flexColumns":[${flex("Song")},${flex("Band")},${flex("12M plays")},${flex("Album")}],"fixedColumns":[{"musicResponsiveListItemFixedColumnRenderer":{"text":${runs("2:44")}}}]}}"""
+        val page = YouTubeArtists.parsePage("""{"header":{"h":{"title":${runs("Band")},"subscriptionButton":{"subscribeButtonRenderer":{"channelId":"UCown","subscriberCountText":${runs("93K")}}}}},
+          "contents":[{"musicShelfRenderer":{"contents":[$song],"bottomEndpoint":{"browseEndpoint":{"browseId":"VLall"}}}},{"musicTwoRowItemRenderer":{"title":${runs("Alike")},"subtitle":${runs("1M monthly audience")},${go("UC2")},"thumbnailRenderer":$art}},{"musicTwoRowItemRenderer":{"title":${runs("Album")},${go("MPRE2")}}}]}""", "UC1")
+        assertEquals("Band|93K subscribers|UCown|VLall", listOf(page.artist.name, page.artist.note, page.channel, page.list).joinToString("|")); assertEquals(listOf("Alike"), page.similar.map { it.name })
+        assertEquals(VideoCandidate("v1", "Song", "Band", 164, "https://x/a=w400-h400-l90-rj", "Album"), page.songs.single())
+        assertEquals(listOf(Artist("UC3", "KEXP", "4M subscribers")), YouTubeArtists.parseChannels("""{"channelRenderer":{"channelId":"UC3","title":{"simpleText":"KEXP"},"subscriberCountText":{"simpleText":"@kexp"},"videoCountText":{"simpleText":"4M subscribers"}}}"""))
+        assertEquals("next", YouTubeArtists.parseMore("""{"a":{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"next"}}}},"panels":[{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"wrong"}}}}]}"""))
+        assertTrue("\"query\":\"a \\\"b\\\"\"" in YouTubeArtists.allRequest("a \"b\""))
+    }
+
     @Test fun `audius keeps only songs anyone may hear`() {
         val body = """{"data":[{"id":"D7KyD","title":" Song ","duration":180,"is_downloadable":true,"is_download_gated":false,"is_streamable":true,"permalink":"/dj/song","user":{"name":"DJ"},"artwork":{"480x480":"https://x/480.jpg"},"access":{"stream":true,"download":true}},
           {"id":"b","title":"Paid","is_stream_gated":true},{"id":"c","title":"Gated file","is_downloadable":true,"is_download_gated":true},{"id":"d","title":"Hidden","is_unlisted":true},{"id":"e","title":"No access","access":{"stream":false}}]}"""
@@ -165,6 +209,8 @@ class TextTest {
         // The file's own album beats a single that ranks higher.
         val single = VideoCandidate("s", "Song", "Band", 200, "s", "Song"); val album = VideoCandidate("a", "Song", "Band", 203, "a", "Big Album (Deluxe)")
         assertEquals("a", pickCover(listOf(single, album), SongName("Band", "Song"), 200.0, "Big Album")?.videoId); assertEquals("s", pickCover(listOf(single, album), SongName("Band", "Song"), 200.0)?.videoId)
+        val linked = body.replace(""""playlistItemData":{"videoId":"Song"}""", """"overlay":{"playNavigationEndpoint":{"watchEndpoint":{"videoId":"Song"}}}""")
+        assertEquals("Song", YouTubeMusic.parse(linked).single().videoId)
         assertTrue("\"query\":\"a \\\"b\\\"\"" in YouTubeMusic.request("a \"b\""))
     }
 

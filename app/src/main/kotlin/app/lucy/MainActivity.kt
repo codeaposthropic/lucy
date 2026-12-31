@@ -151,7 +151,7 @@ private fun Phone(model: LucyModel) {
                 for (t in Tab.entries) {
                     val on = model.tab == t
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().selectable(on, role = Role.Tab) { if (on && t == Tab.LIBRARY) model.detail = null; model.tab = t },
+                        Modifier.weight(1f).fillMaxHeight().selectable(on, role = Role.Tab) { if (on && t == Tab.LIBRARY) model.detail = null; if (on && t == Tab.DISCOVER) model.artists = emptyList(); model.tab = t },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                     ) {
                         Glyph(icon(t), if (on) accent else Ink.faint, 22.dp)
@@ -182,7 +182,7 @@ private fun Wide(model: LucyModel) {
                 for (t in Tab.entries) {
                     val on = model.tab == t
                     Row(
-                        Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(10.dp)).background(if (on) Ink.raised else Ink.surface).selectable(on, role = Role.Tab) { model.detail = null; model.tab = t }.padding(horizontal = 12.dp),
+                        Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(10.dp)).background(if (on) Ink.raised else Ink.surface).selectable(on, role = Role.Tab) { model.detail = null; if (on) model.artists = emptyList(); model.tab = t }.padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) { Glyph(icon(t), if (on) accent else Ink.faint, 20.dp); Label(t.label, Type.row, if (on) Ink.text else Ink.soft, Modifier.padding(start = 14.dp)) }
                 }

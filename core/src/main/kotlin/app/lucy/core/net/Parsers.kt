@@ -208,7 +208,9 @@ object YouTubeMusic {
         val facts = columns.getOrNull(1)?.split(" • ") ?: return null
         val duration = YouTube.parseClock(facts.last()) ?: return null
         val art = r["thumbnail"].at("musicThumbnailRenderer", "thumbnail", "thumbnails").arr()?.lastOrNull().at("url").str() ?: return null
-        return VideoCandidate(r["playlistItemData"].at("videoId").str() ?: return null, columns[0], facts[0], duration, sized(art, 600), facts.getOrNull(facts.size - 2).orEmpty().takeIf { facts.size > 2 }.orEmpty())
+        // Some answers only name the video in the link behind the title.
+        val id = r["playlistItemData"].at("videoId").str() ?: first(r) { it["watchEndpoint"].at("videoId").str() } ?: return null
+        return VideoCandidate(id, columns[0], facts[0], duration, sized(art, 600), facts.getOrNull(facts.size - 2).orEmpty().takeIf { facts.size > 2 }.orEmpty())
     }
 
     // Lyrics take two steps: the song's page names its lyrics page, and that page has the lines.
@@ -272,9 +274,14 @@ object YouTube {
     /** Reads the results embedded in the desktop search page. */
     fun parseSearchPage(html: String): List<VideoCandidate> {
         val json = extractObject(html, "ytInitialData") ?: return emptyList()
+        return parseResults(JSON.parseToJsonElement(json), 20)
+    }
+
+    /** The videos in search results or on a channel's page, in both of the layouts YouTube uses. */
+    internal fun parseResults(root: JsonElement, limit: Int = 60): List<VideoCandidate> {
         val out = LinkedHashMap<String, VideoCandidate>()
         fun visit(e: JsonElement) {
-            if (out.size >= 20) return
+            if (out.size >= limit) return
             when (e) {
                 is JsonObject -> {
                     e["videoRenderer"].obj()?.let { r -> candidate(r)?.let { out.putIfAbsent(it.videoId, it) } }
@@ -285,7 +292,7 @@ object YouTube {
                 else -> {}
             }
         }
-        visit(JSON.parseToJsonElement(json))
+        visit(root)
         return out.values.toList()
     }
 

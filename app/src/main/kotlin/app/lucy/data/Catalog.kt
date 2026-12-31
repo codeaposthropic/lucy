@@ -1,18 +1,33 @@
 package app.lucy.data
 
+import app.lucy.core.Artist
+import app.lucy.core.ArtistPage
+import app.lucy.core.Found
 import app.lucy.core.Lookup
 import app.lucy.core.SongName
 import app.lucy.core.Track
 import app.lucy.core.VideoCandidate
+import app.lucy.core.asSong
+import app.lucy.core.asUpload
+import app.lucy.core.asVideo
+import app.lucy.core.blend
 import app.lucy.core.net.Archive
 import app.lucy.core.net.Audius
 import app.lucy.core.net.ITunes
 import app.lucy.core.net.YouTube
+import app.lucy.core.net.YouTubeArtists
 import app.lucy.core.net.YouTubeMusic
+import app.lucy.core.mergeSongs
+import app.lucy.core.normalise
+import app.lucy.core.onlyVideos
+import app.lucy.core.pickArtists
 import app.lucy.core.rankCandidates
+import app.lucy.core.sameName
+import app.lucy.core.searchedArtist
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.SerializationException
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -36,6 +51,78 @@ class Catalog(private val youtubeKey: () -> String) {
     // Charts and metadata, with official square covers and 30 second clips.
     suspend fun search(term: String, limit: Int = 30): List<Track> = cached("i$limit:$term", 60) {
         ITunes.parse(Http.text("https://itunes.apple.com/search?media=music&entity=song&limit=$limit&term=${Http.enc(term)}")).distinctBy { "${it.title}|${it.artist}".lowercase() }
+    }
+
+    // Artists, labels and channels, and everything they released on YouTube.
+    private suspend fun ask(url: String, json: String) = Http.text(url, mapOf("User-Agent" to Http.DESKTOP), json = json)
+
+    /**
+     * Everything on YouTube that a search can mean. YouTube Music knows artists and songs, and copes with typing
+     * mistakes; ordinary YouTube has the uploads and channels it lacks. Apple only adds clips. One answer is enough.
+     */
+    suspend fun find(term: String): Found = coroutineScope {
+        suspend fun <T> attempt(load: suspend () -> T): Result<T> = try { Result.success(load()) }
+            catch (e: IOException) { Result.failure(e) } catch (e: SerializationException) { Result.failure(e) }
+        val people = async { attempt { cached("p:$term", 60) { YouTubeArtists.parseArtists(ask(YouTubeArtists.SEARCH, YouTubeArtists.artistsRequest(term))) } } }
+        val music = async { attempt { musicSongs(term) } }
+        val plain = async { attempt { cached("w:$term", 60) { ask(YouTubeArtists.SEARCH, YouTubeArtists.allRequest(term)).let { YouTubeArtists.parseVideos(it) to YouTubeArtists.parseChannels(it) } } } }
+        val clips = async { attempt { search(term) } }
+        val answers = listOf(people.await(), music.await(), plain.await(), clips.await())
+        if (answers.all { it.isFailure }) throw answers[1].exceptionOrNull()!!
+        val songs = music.await().getOrDefault(emptyList())
+        val (uploads, channels) = plain.await().getOrDefault(emptyList<VideoCandidate>() to emptyList())
+        val apple = clips.await().getOrDefault(emptyList())
+        val artists = pickArtists(term, people.await().getOrDefault(emptyList()), channels)
+        val who = searchedArtist(term, artists, songs)
+        // Someone's name alone asks for their songs, and all of them, not for whatever else has that word in it.
+        val page = who?.let { attempt { artist(it) }.getOrNull() }?.takeIf { it.songs.isNotEmpty() || it.videos.isNotEmpty() }
+        if (page != null) return@coroutineScope Found(artists, mergeSongs(term, page.songs, apple.filter { sameName(page.artist.name, it.artist) }), onlyVideos(page.videos, page.songs))
+        val merged = mergeSongs(term, songs.map { it.asSong() }, apple)
+        Found(artists, merged, onlyVideos(uploads.map { it.asVideo(artists) }, merged))
+    }
+
+    suspend fun artist(artist: Artist): ArtistPage = cached("ap:${artist.id}", 60) {
+        coroutineScope {
+            val page = YouTubeArtists.parsePage(ask(YouTubeArtists.BROWSE, YouTubeArtists.pageRequest(artist.id)), artist.id)
+            val name = page.artist.name.ifEmpty { artist.name }
+            // The page itself lists five songs without their length.
+            val songs = async { page.list?.let { try { YouTubeArtists.parseSongList(ask(YouTubeArtists.BROWSE, YouTubeArtists.pageRequest(it))) } catch (_: IOException) { null } }?.ifEmpty { null } ?: page.songs }
+            val (videos, more) = try { uploads(name, YouTubeArtists.uploadsRequest(page.channel)) } catch (e: IOException) { if (page.songs.isEmpty()) throw e else emptyList<Track>() to null }
+            val all = songs.await().map { it.asSong() }
+            ArtistPage(page.artist.copy(name = name, note = artist.note.ifEmpty { page.artist.note }, art = artist.art ?: page.artist.art), all, onlyVideos(videos, all), more, page.similar)
+        }
+    }
+
+    /** The next uploads on an artist's page. */
+    suspend fun moreUploads(page: ArtistPage): ArtistPage {
+        val (videos, more) = uploads(page.artist.name, YouTubeArtists.moreRequest(page.more ?: return page))
+        return page.copy(videos = onlyVideos(page.videos + videos, page.songs), more = more)
+    }
+
+    private suspend fun uploads(name: String, request: String): Pair<List<Track>, String?> {
+        val body = ask(YouTubeArtists.BROWSE, request)
+        // On a channel's own page the views stand where the channel's name is elsewhere.
+        return YouTubeArtists.parseVideos(body).map { it.asUpload(name) } to YouTubeArtists.parseMore(body)
+    }
+
+    /** Artists that listeners of [seeds] also like, without those in [known] (normalised names). */
+    suspend fun newArtists(seeds: List<String>, known: Set<String>): List<Artist> = cached("na:$seeds", 6 * 60) {
+        val lists = coroutineScope {
+            seeds.map { seed -> async { try {
+                val found = YouTubeArtists.parseArtists(ask(YouTubeArtists.SEARCH, YouTubeArtists.artistsRequest(seed))).firstOrNull { sameName(seed, it.name) }
+                found?.let { YouTubeArtists.parsePage(ask(YouTubeArtists.BROWSE, YouTubeArtists.pageRequest(it.id)), it.id).similar }.orEmpty()
+            } catch (_: IOException) { emptyList() } } }.awaitAll()
+        }
+        // One from each in turn, so no single favourite fills the shelf.
+        (0 until (lists.maxOfOrNull { it.size } ?: 0)).flatMap { i -> lists.mapNotNull { it.getOrNull(i) } }.filter { normalise(it.name) !in known }.distinctBy { it.id }.take(20)
+            .ifEmpty { throw IOException("No similar artists") }
+    }
+
+    /** The newest songs from [channels], a few from each in turn. */
+    suspend fun freshFrom(channels: List<Artist>): List<Track> = cached("ff:${channels.map { it.id }}", 3 * 60) {
+        val lists = coroutineScope { channels.map { c -> async { try { uploads(c.name, YouTubeArtists.uploadsRequest(c.id)).first } catch (_: IOException) { emptyList() } } }.awaitAll() }
+        // Hour-long mixes are not new songs.
+        blend(lists.map { l -> l.filter { it.duration in 60.0..600.0 }.take(6) }, emptyList(), limit = 24).ifEmpty { throw IOException("No new songs") }
     }
 
     // Free full songs.
@@ -86,10 +173,11 @@ class Catalog(private val youtubeKey: () -> String) {
 
     /** The same song on YouTube Music, with album art. Empty when it has none. */
     suspend fun songs(song: SongName, duration: Double?): List<VideoCandidate> {
-        val query = "${song.artist} ${song.title}".trim()
-        val found = cached("m:$query", 6 * 60) { YouTubeMusic.parse(Http.text(YouTubeMusic.URL, mapOf("User-Agent" to Http.DESKTOP), json = YouTubeMusic.request(query))) }
-        return rankCandidates(found, song, duration)
+        return rankCandidates(musicSongs("${song.artist} ${song.title}".trim()), song, duration)
     }
+
+    private suspend fun musicSongs(query: String): List<VideoCandidate> =
+        cached("m:$query", 6 * 60) { YouTubeMusic.parse(Http.text(YouTubeMusic.URL, mapOf("User-Agent" to Http.DESKTOP), json = YouTubeMusic.request(query))) }
 
     /** YouTube Music's videos of a song. An official one has lyrics timed to itself, intro and all. */
     suspend fun musicVideos(song: SongName): List<VideoCandidate> {

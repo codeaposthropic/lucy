@@ -68,7 +68,7 @@ fun ForYouSection() {
 }
 
 @Composable
-private fun Shelf(name: String, note: String?, songs: List<Track>) {
+fun Shelf(name: String, note: String?, songs: List<Track>) {
     if (songs.isEmpty()) return
     val model = LocalModel.current
     SectionTitle(name, note = note)
