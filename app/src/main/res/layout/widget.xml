@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_back" android:gravity="center_vertical" android:orientation="horizontal" android:padding="8dp">
+    <ImageView android:id="@+id/cover" android:layout_width="52dp" android:layout_height="52dp" android:background="@drawable/widget_cover" android:clipToOutline="true" android:scaleType="centerCrop" android:src="@drawable/widget_cover" android:contentDescription="@null"/>
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:layout_weight="1" android:orientation="vertical">
+        <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:text="Lucy" android:textColor="#F3F2EF" android:textSize="15sp" android:textStyle="bold" tools:ignore="HardcodedText" xmlns:tools="http://schemas.android.com/tools"/>
+        <TextView android:id="@+id/artist" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="#ABAAB2" android:textSize="12sp"/>
+    </LinearLayout>
+    <ImageButton android:id="@+id/back" android:layout_width="40dp" android:layout_height="48dp" android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Previous" android:src="@drawable/ic_skip_back"/>
+    <ImageButton android:id="@+id/play" android:layout_width="44dp" android:layout_height="48dp" android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Play" android:src="@drawable/ic_play"/>
+    <ImageButton android:id="@+id/next" android:layout_width="40dp" android:layout_height="48dp" android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Next" android:src="@drawable/ic_skip_forward"/>
+</LinearLayout>

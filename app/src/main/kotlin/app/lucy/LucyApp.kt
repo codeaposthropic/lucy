@@ -1,5 +1,18 @@
 package app.lucy
 
+import app.lucy.audio.Casting
+import app.lucy.audio.Output
+import app.lucy.audio.WidgetPainter
+import app.lucy.core.Earphone
+import app.lucy.core.Listening
+import app.lucy.core.ListeningMeter
+import app.lucy.core.Track
+import app.lucy.core.parseEarphones
+import app.lucy.data.Backup
+import app.lucy.data.Mixes
+import app.lucy.data.SavedQueues
+import app.lucy.data.Translator
+import java.time.LocalDate
 import android.app.Application
 import app.lucy.audio.AudioBus
 import app.lucy.audio.OutputWatcher
@@ -47,6 +60,24 @@ class LucyApp : Application() {
     lateinit var background: BackgroundWork private set
     lateinit var duplicates: DuplicateFinder private set
     lateinit var output: OutputWatcher private set
+    lateinit var listening: JsonStore<Listening> private set
+    lateinit var mixes: Mixes private set
+    lateinit var queues: JsonStore<SavedQueues> private set
+    lateinit var backup: Backup private set
+    lateinit var translator: Translator private set
+    lateinit var cast: Casting private set
+    val widget = WidgetPainter(this)
+    private val meter = ListeningMeter()
+
+    /** Measured headphones, read when somebody looks for theirs. */
+    val earphones: List<Earphone> by lazy { parseEarphones(assets.open("earphones.txt").bufferedReader().use { it.readText() }) }
+
+    /** Call a few times a second while [track] sounds. */
+    fun heard(track: Track, position: Double) {
+        val now = System.currentTimeMillis()
+        val r = synchronized(meter) { meter.tick(track.id, position, track.duration, android.os.SystemClock.elapsedRealtime()) } ?: return
+        listening.update { it.adding(track, r.plays, r.seconds, LocalDate.now(), now) }
+    }
 
     /** Short notes for the user, shown at the bottom of the screen. */
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -75,9 +106,18 @@ class LucyApp : Application() {
         duplicates = DuplicateFinder(this, library, settings, importer, scope, ::message)
         bus.apply(settings.value)
         scope.launch { settings.state.collect(bus::apply) }
-        output = OutputWatcher(this) { if (settings.value.followOutput) useProfile(it.profileId) }
-        if (settings.value.followOutput) useProfile(output.current.profileId)
+        listening = JsonStore(File(filesDir, "listening.json"), Listening.serializer(), Listening(), scope)
+        mixes = Mixes(filesDir, library, listening, scope)
+        queues = JsonStore(File(filesDir, "queues.json"), SavedQueues.serializer(), SavedQueues(), scope)
+        backup = Backup(this, library, settings, listening, forYou.spotify, importer)
+        translator = Translator(library.lyrics) { url, fields -> Http.form(url, fields) }
+        output = OutputWatcher(this) { if (settings.value.followOutput) useProfile(profileFor(it)) }
+        if (settings.value.followOutput) useProfile(profileFor(output.current))
+        cast = Casting(this)
     }
+
+    /** The profile made for these very headphones, or else the one for their kind. */
+    fun profileFor(o: Output) = settings.value.profiles.lastOrNull { it.device == o.name }?.id ?: o.profileId
 
     fun useProfile(id: String) = settings.update { if (it.activeProfile == id) it else it.copy(activeProfile = id) }
 

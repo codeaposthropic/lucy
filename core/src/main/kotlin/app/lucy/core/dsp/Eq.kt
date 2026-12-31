@@ -20,6 +20,7 @@ const val BAND_Q = 1.41421356
 const val BASS_HZ = 105.0
 const val AIR_HZ = 10_000.0
 const val EQ_RANGE_DB = 12f
+const val MAX_POINTS = 6
 
 enum class Shape { PEAKING, LOW_SHELF, HIGH_SHELF }
 
@@ -68,7 +69,8 @@ class Coefficients(@JvmField val b0: Double, @JvmField val b1: Double, @JvmField
 fun EqSettings.filters(sampleRate: Int): List<Coefficients> =
     bands.mapIndexed { i, db -> Coefficients.design(Shape.PEAKING, BAND_HZ[i].toDouble(), BAND_Q, db.toDouble(), sampleRate) } +
         Coefficients.design(Shape.LOW_SHELF, BASS_HZ, 1.0, bass.toDouble(), sampleRate) +
-        Coefficients.design(Shape.HIGH_SHELF, AIR_HZ, 1.0, air.toDouble(), sampleRate)
+        Coefficients.design(Shape.HIGH_SHELF, AIR_HZ, 1.0, air.toDouble(), sampleRate) +
+        points.take(MAX_POINTS).map { Coefficients.design(Shape.PEAKING, it.hz.toDouble(), it.q.toDouble(), it.gain.toDouble(), sampleRate) }
 
 private val GRID = DoubleArray(160) { 20 * 1000.0.pow(it / 159.0) }
 

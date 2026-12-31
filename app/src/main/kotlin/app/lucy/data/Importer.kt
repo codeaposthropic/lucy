@@ -20,6 +20,7 @@ import app.lucy.core.SHORTEST_SONG
 import app.lucy.core.Track
 import app.lucy.core.TrackKind
 import app.lucy.core.Watch
+import app.lucy.core.isMissing
 import app.lucy.core.localTrackId
 import app.lucy.core.newFiles
 import app.lucy.core.parseLrc
@@ -95,6 +96,7 @@ class Importer(private val context: Context, private val library: Library, priva
                 val sources = (listOfNotNull(phone?.let { null to it }) + trees).flatMap { (tree, found) ->
                     found.audio.map { PhoneFile(localTrackId(it.name, it.size), it.uri.toString(), it.location, it.modified, it.added, tree) to (it to found) }
                 }
+                tidy(sources.map { it.second.first })
                 val data = library.store.value
                 val new = newFiles(sources.map { it.first }, data.tracks, data.forgotten + data.removed.map { it.track.id }, watch, System.currentTimeMillis())
                 result = new.watch to new.unfinished
@@ -158,6 +160,8 @@ class Importer(private val context: Context, private val library: Library, priva
                     ids += known.id
                     p = p.copy(duplicates = p.duplicates + 1)
                 } else if (known != null) {
+                    // Lyrics put next to a file that was imported before.
+                    sidecar(item, found)?.let(::words)?.takeIf { parseLrc(it, "")?.synced == true && lyrics.import(id, it) }?.let { library.change(id) { t -> t.copy(hasLyrics = true) } }
                     // Same file from a new place, for example after it was moved: point to it again.
                     if (known.uri != item.uri.toString() && !readable(known.uri)) library.change(id) { it.copy(uri = item.uri.toString()) }
                     ids += id
@@ -173,8 +177,11 @@ class Importer(private val context: Context, private val library: Library, priva
                     }
                 }
                 p = p.copy(done = p.done + 1)
+                // Stopped while this file was being read. Saying "running" again would leave the card there forever.
+                if (!isActive) return@launch
                 progress.value = p
             }
+            tidy(found.audio)
             val name = found.name
             if (asPlaylist && name != null && ids.isNotEmpty()) {
                 val existing = library.store.value.playlists.firstOrNull { it.name == name }
@@ -211,8 +218,7 @@ class Importer(private val context: Context, private val library: Library, priva
 
         val folderCover = found.covers[item.folder]
         val cover = tags.picture ?: folderCover?.let { c -> runCatching { FileSource(context, c.uri).use { Picture("image/*", it.read(0, minOf(it.size, 12_000_000).toInt())) } }.getOrNull() }
-        val sidecar = found.lyrics[item.path.substringBeforeLast('.').lowercase()] ?: found.lyrics[item.name.substringBeforeLast('.').lowercase()]
-        val words = sidecar?.let { s -> runCatching { FileSource(context, s.uri).use { it.read(0, minOf(it.size, 1_000_000).toInt()).decodeToString() } }.getOrNull() } ?: tags.lyrics
+        val words = sidecar(item, found)?.let(::words) ?: tags.lyrics
         val hasLyrics = words != null && parseLrc(words, "")?.synced == true && lyrics.import(id, words)
 
         val stem = item.name.substringBeforeLast('.')
@@ -226,8 +232,26 @@ class Importer(private val context: Context, private val library: Library, priva
             trackNo = tags.trackNo ?: guess?.groupValues?.get(1)?.toIntOrNull(), discNo = tags.discNo, year = tags.year, genre = tags.genre,
             duration = duration, codec = tags.codec, lossless = tags.lossless, sampleRate = rate, bitDepth = tags.bitDepth,
             bitrate = (item.size * 8 / duration).toInt(), uri = item.uri.toString(), coverFile = cover?.let(::storeCover),
-            fileName = item.name, fileSize = item.size, addedAt = System.currentTimeMillis(), replayGain = tags.replayGain, hasLyrics = hasLyrics,
+            fileName = item.name, fileSize = item.size, addedAt = System.currentTimeMillis(), replayGain = tags.replayGain, hasLyrics = hasLyrics, folder = folderOf(item),
         )
+    }
+
+    private fun sidecar(item: Item, found: Found) = found.lyrics[item.path.substringBeforeLast('.').lowercase()] ?: found.lyrics[item.name.substringBeforeLast('.').lowercase()]
+    private fun words(file: Item) = runCatching { FileSource(context, file.uri).use { it.read(0, minOf(it.size, 1_000_000).toInt()).decodeToString() } }.getOrNull()
+
+    /** "/storage/emulated/0/Music/Old/x.mp3" lies in "Music/Old". */
+    private fun folderOf(item: Item) = item.location.replace(Regex("^/storage/(emulated/\\d+|[^/]+)/"), "").substringBeforeLast('/', "").trim('/')
+
+    /** Finds the files of songs that came back from a backup, and learns folders that were not kept before 1.13. */
+    private fun tidy(files: List<Item>) = library.store.update { d ->
+        if (d.tracks.none { it.isMissing || it.kind == TrackKind.LOCAL && it.folder == null } && d.removed.none { it.track.isMissing }) d
+        else files.associateBy { localTrackId(it.name, it.size) }.let { by -> d.relinked(by.mapValues { it.value.uri.toString() }, by.mapValues { folderOf(it.value) }) }
+    }
+
+    /** Looks for the files of restored songs in everything Lucy may read. Call off the main thread. */
+    fun relink() {
+        if (mayReadPhone) runCatching(::mediaStore).getOrNull()?.let { tidy(it.audio) }
+        for (tree in folders) runCatching { walk(tree) }.getOrNull()?.let { tidy(it.audio) }
     }
 
     private fun retrieverDuration(uri: Uri): Double {

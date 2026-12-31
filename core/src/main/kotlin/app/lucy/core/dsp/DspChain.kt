@@ -21,16 +21,18 @@ data class DspParams(
 
 /**
  * The single signal path:
- * ReplayGain -> (preamp -> 10 bands -> bass shelf -> air shelf | matched raw) -> true-peak limiter.
+ * ReplayGain -> (preamp -> 10 bands -> bass shelf -> air shelf -> free filters | matched raw) -> true-peak limiter.
  *
  * Works on interleaved float frames and allocates nothing while running. Output is delayed by
  * [latencyFrames], which the caller hides by dropping that many frames up front and calling [drain].
  */
 class DspChain(val sampleRate: Int, val channels: Int) {
-    private val gains = FloatArray(12)
-    private val coefficients = Array(12) { Coefficients.IDENTITY }
-    private val z1 = Array(12) { DoubleArray(channels) }
-    private val z2 = Array(12) { DoubleArray(channels) }
+    private val gains = FloatArray(FILTERS)
+    private val coefficients = Array(FILTERS) { Coefficients.IDENTITY }
+    private val z1 = Array(FILTERS) { DoubleArray(channels) }
+    private val z2 = Array(FILTERS) { DoubleArray(channels) }
+    private val hz = FloatArray(MAX_POINTS)
+    private val q = FloatArray(MAX_POINTS) { 1f }
     private var preamp = 1f
     private var raw = 1f
     private var mix = 1f
@@ -69,9 +71,12 @@ class DspChain(val sampleRate: Int, val channels: Int) {
     private fun block(data: FloatArray, start: Int, n: Int, p: DspParams, rgTarget: Float) {
         // Parameters glide over a few blocks (about 20 ms) so that no control ever clicks.
         val step = if (primed) min(1f, n / (sampleRate * GLIDE_SECONDS)) else 1f
-        for (i in 0 until 12) {
-            val target = if (i < 10) p.eq.bands[i] else if (i == 10) p.eq.bass else p.eq.air
-            if (gains[i] == target && primed) continue
+        for (i in 0 until FILTERS) {
+            val point = if (i < 12) null else p.eq.points.getOrNull(i - 12)
+            val target = if (i < 10) p.eq.bands[i] else if (i == 10) p.eq.bass else if (i == 11) p.eq.air else point?.gain ?: 0f
+            val moved = point != null && (point.hz != hz[i - 12] || point.q != q[i - 12])
+            if (moved) { hz[i - 12] = point!!.hz; q[i - 12] = point.q }
+            if (gains[i] == target && primed && !moved) continue
             val next = gains[i] + (target - gains[i]) * step
             gains[i] = if (abs(target - next) < 0.01f) target else next
             coefficients[i] = design(i, gains[i])
@@ -91,7 +96,7 @@ class DspChain(val sampleRate: Int, val channels: Int) {
                 val t = max(from, (k + 1f) / n)
                 val x = data[i] * (rg0 + (replayGain - rg0) * t)
                 var y = (x * (preamp0 + (preamp - preamp0) * t)).toDouble()
-                for (f in 0 until 12) {
+                for (f in 0 until FILTERS) {
                     val q = coefficients[f]
                     if (q === Coefficients.IDENTITY) continue
                     val out = q.b0 * y + z1[f][c]
@@ -104,7 +109,7 @@ class DspChain(val sampleRate: Int, val channels: Int) {
                 i += channels
             }
         }
-        for (f in 0 until 12) for (c in 0 until channels) {
+        for (f in 0 until FILTERS) for (c in 0 until channels) {
             if (abs(z1[f][c]) < 1e-18) z1[f][c] = 0.0
             if (abs(z2[f][c]) < 1e-18) z2[f][c] = 0.0
         }
@@ -113,11 +118,13 @@ class DspChain(val sampleRate: Int, val channels: Int) {
     private fun design(i: Int, db: Float) = when (i) {
         10 -> Coefficients.design(Shape.LOW_SHELF, BASS_HZ, 1.0, db.toDouble(), sampleRate)
         11 -> Coefficients.design(Shape.HIGH_SHELF, AIR_HZ, 1.0, db.toDouble(), sampleRate)
+        in 12 until FILTERS -> Coefficients.design(Shape.PEAKING, hz[i - 12].toDouble(), q[i - 12].toDouble(), db.toDouble(), sampleRate)
         else -> Coefficients.design(Shape.PEAKING, BAND_HZ[i].toDouble(), BAND_Q, db.toDouble(), sampleRate)
     }
 
     private companion object {
         const val BLOCK = 64
+        const val FILTERS = 12 + MAX_POINTS
         const val GLIDE_SECONDS = 0.008f
     }
 }

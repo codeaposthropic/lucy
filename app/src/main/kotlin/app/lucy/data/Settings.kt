@@ -41,6 +41,21 @@ data class Settings(
     val autoDuplicates: Boolean = true,
     /** Lyric corrections made before 1.9 were made up for a clock that was wrong after a jump. They are dropped once. */
     val exactClock: Boolean = false,
+    /** Language to show under the lyrics: "en", "hi", "ne", or empty. */
+    val translateTo: String = "",
+    /** Hindi and Nepali lyrics in English letters. */
+    val latinLyrics: Boolean = false,
+    /** Go on with similar songs when the queue ends. */
+    val autoplay: Boolean = true,
+    val speed: Float = 1f,
+    /** In semitones. */
+    val pitch: Float = 0f,
+    /** Join songs on the beat during a crossfade. */
+    val beatMatch: Boolean = false,
+    val look: Look = Look.DARK,
+    /** A fixed colour, or null to take it from the cover. */
+    val color: Int? = null,
+    val lastBackup: Long = 0,
     /** Per track lyric nudge in milliseconds. */
     val nudges: Map<String, Int> = emptyMap(),
     /** Per clip: where in the song it starts, learned from tapping a line. */
@@ -64,4 +79,23 @@ val DEFAULT_PROFILES = listOf(
 )
 
 @Serializable
+enum class Look(val label: String) { DARK("Dark"), LIGHT("Light"), SYSTEM("Like the phone") }
+
+@Serializable
 data class QueueState(val mediaIds: List<String> = emptyList(), val index: Int = 0)
+
+/** A queue that made way for another one, with the place in it. */
+@Serializable
+data class SavedQueue(val id: String, val mediaIds: List<String>, val index: Int, /** Seconds. */ val position: Double, val at: Long, /** Never dropped to make room. */ val kept: Boolean = false)
+
+@Serializable
+data class SavedQueues(val list: List<SavedQueue> = emptyList()) {
+    /** The same songs again replace their older entry. Only the newest few that nobody chose to keep stay. */
+    fun with(q: SavedQueue): SavedQueues {
+        val same = list.firstOrNull { it.mediaIds.toSet() == q.mediaIds.toSet() }
+        val all = listOf(q.copy(kept = q.kept || same?.kept == true)) + list.filter { it !== same }
+        val loose = all.filter { !it.kept }.take(MAX).mapTo(HashSet()) { it.id }
+        return SavedQueues(all.filter { it.kept || it.id in loose })
+    }
+    companion object { private const val MAX = 12 }
+}

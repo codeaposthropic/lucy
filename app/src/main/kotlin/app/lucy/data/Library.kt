@@ -4,10 +4,12 @@ import android.content.Context
 import android.net.Uri
 import app.lucy.core.Playlist
 import app.lucy.core.RemovedSong
+import app.lucy.core.SmartPlaylist
 import app.lucy.core.SyncLink
 import app.lucy.core.Track
 import app.lucy.core.TrackKind
 import app.lucy.core.dsp.DemoSynth
+import app.lucy.core.isMissing
 import app.lucy.core.moved
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.Serializable
@@ -30,7 +32,26 @@ data class LibraryData(
     val different: Set<String> = emptySet(),
     /** Ids of songs from the phone that were taken out of the library. They never come back by themselves. */
     val forgotten: Set<String> = emptySet(),
+    val smart: List<SmartPlaylist> = emptyList(),
+    /** Playlists, albums and artists kept at the top of Home, newest last. See [Pin]. */
+    val pins: List<Pin> = emptyList(),
 )
+
+@Serializable
+enum class PinKind { PLAYLIST, SMART, ALBUM, ARTIST }
+@Serializable
+data class Pin(val kind: PinKind, val key: String)
+
+/** Points songs without a file to the ones in [found] (id to address), for example after a restore on a new phone, and fills in folders. */
+fun LibraryData.relinked(found: Map<String, String>, folders: Map<String, String> = emptyMap()): LibraryData {
+    fun List<Track>.linked() = map { t ->
+        val uri = if (t.isMissing) found[t.id] else null
+        val folder = if (t.folder == null) folders[t.id] else null
+        if (uri == null && folder == null) t else t.copy(uri = uri ?: t.uri, folder = folder ?: t.folder)
+    }
+    val next = copy(tracks = tracks.linked(), removed = removed.map { r -> if (r.track.isMissing) found[r.track.id]?.let { r.copy(track = r.track.copy(uri = it)) } ?: r else r })
+    return if (next == this) this else next
+}
 
 class Library(context: Context, scope: CoroutineScope) {
     private val files = context.filesDir
@@ -91,7 +112,7 @@ class Library(context: Context, scope: CoroutineScope) {
                 forgotten = if (track.kind == TrackKind.LOCAL) d.forgotten + track.id else d.forgotten,
             )
         }
-        File(lyrics, "${track.id}.lrc").delete()
+        lyrics.listFiles { f -> f.name.startsWith("${track.id}.") }?.forEach { it.delete() }
         File(offline, "${track.id}.mp3").delete()
         for (c in listOfNotNull(track.coverFile, track.ownCover)) if (store.value.let { d -> d.tracks + d.removed.map { it.track } }.none { it.coverFile == c || it.ownCover == c }) File(covers, c).delete()
     }
@@ -101,9 +122,23 @@ class Library(context: Context, scope: CoroutineScope) {
         store.update { it.copy(playlists = it.playlists + p) }
         return p
     }
+    fun saveSmart(p: SmartPlaylist) = store.update { d -> d.copy(smart = if (d.smart.any { it.id == p.id }) d.smart.map { if (it.id == p.id) p else it } else d.smart + p) }
+    fun deleteSmart(id: String) = store.update { d -> d.copy(smart = d.smart.filter { it.id != id }, pins = d.pins.filter { it.key != id }) }
+    fun togglePin(pin: Pin) = store.update { d -> d.copy(pins = if (pin in d.pins) d.pins - pin else d.pins + pin) }
+
+    /** Changes many songs at once, and looks for their covers and lyrics again when the names changed. */
+    fun edit(ids: Set<String>, change: (Track) -> Track) = store.update { d ->
+        d.copy(tracks = d.tracks.map { t ->
+            if (t.id !in ids) t else change(t).let { n ->
+                if (n.title == t.title && n.artist == t.artist) n
+                else n.copy(namesByHand = true, coverSearch = if (n.lacksCover) 0 else n.coverSearch, lyricSearch = if (n.hasLyrics) n.lyricSearch else 0)
+            }
+        })
+    }
+
     private fun playlist(id: String, edit: (Playlist) -> Playlist) = store.update { d -> d.copy(playlists = d.playlists.map { if (it.id == id) edit(it) else it }) }
     fun rename(id: String, name: String) { if (name.isNotBlank()) playlist(id) { it.copy(name = name.trim()) } }
-    fun deletePlaylist(id: String) = store.update { d -> d.copy(playlists = d.playlists.filter { it.id != id }) }
+    fun deletePlaylist(id: String) = store.update { d -> d.copy(playlists = d.playlists.filter { it.id != id }, pins = d.pins.filter { it.key != id }) }
     fun addTo(id: String, tracks: List<Track>) {
         tracks.filter { it.kind == TrackKind.REMOTE }.forEach(::save)
         playlist(id) { p -> p.copy(trackIds = p.trackIds + tracks.map { it.id }.filter { it !in p.trackIds }) }

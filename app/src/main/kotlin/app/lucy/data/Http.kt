@@ -11,7 +11,7 @@ import java.net.URLEncoder
 /** @property retryAfter seconds the server asked to wait */
 class HttpException(val status: Int, val retryAfter: Long? = null) : IOException("The server answered $status")
 
-/** The few requests Lucy makes. No cookies are kept. Only "For you" sends anything about the user: a Google token to YouTube, and artist names to Deezer. */
+/** The few requests Lucy makes. No cookies are kept. Only "For you" sends anything about the user: a Google token to YouTube, and artist names to Deezer. Lyrics go to Google when a translation is asked for. */
 object Http {
     private const val AGENT = "Lucy/1.0 (Android music player)"
     const val DESKTOP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
@@ -39,6 +39,10 @@ object Http {
         }
     }
 
+    /** Sends a form. For texts that are too long for an address. */
+    suspend fun form(url: String, fields: Map<String, String>): String =
+        load(url, mapOf("Content-Type" to "application/x-www-form-urlencoded;charset=UTF-8"), 2_000_000, fields.entries.joinToString("&") { "${it.key}=${enc(it.value)}" })
+
     /** With [json] this is a POST carrying it. */
     suspend fun text(url: String, headers: Map<String, String> = emptyMap(), limit: Int = 8_000_000, json: String? = null): String =
         if (url.startsWith("https://www.youtube.com/")) youtube.ask { load(url, headers, limit, json) } else load(url, headers, limit, json)
@@ -47,7 +51,7 @@ object Http {
     val youtube = Pace()
 
     private suspend fun load(url: String, headers: Map<String, String>, limit: Int, json: String?): String = withContext(Dispatchers.IO) {
-        val c = open(url, if (json == null) headers else headers + ("Content-Type" to "application/json"))
+        val c = open(url, if (json == null) headers else mapOf("Content-Type" to "application/json") + headers)
         try {
             if (json != null) {
                 c.requestMethod = "POST"

@@ -18,8 +18,8 @@ android {
         applicationId = "app.lucy"
         minSdk = 26
         targetSdk = 36
-        versionCode = System.getenv("LUCY_BUILD")?.toIntOrNull() ?: 14
-        versionName = "1.12"
+        versionCode = System.getenv("LUCY_BUILD")?.toIntOrNull() ?: 15
+        versionName = "1.13"
     }
     signingConfigs {
         if (signing != null) create("own") {
@@ -46,6 +46,18 @@ android {
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 
+// The Android that Robolectric runs tests on. Its own downloader gives up at the first hiccup, Gradle retries and caches.
+val androidForTests = configurations.create("androidForTests") { isTransitive = false }
+val collectAndroidForTests = tasks.register<Sync>("collectAndroidForTests") {
+    from(androidForTests)
+    into(layout.buildDirectory.dir("android-for-tests"))
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(collectAndroidForTests)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("android-for-tests").get().asFile.path)
+}
+
 dependencies {
     implementation(project(":core"))
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
@@ -56,10 +68,14 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.media3:media3-exoplayer:1.11.2")
     implementation("androidx.media3:media3-session:1.11.2")
+    implementation("androidx.media3:media3-cast:1.11.2")
     implementation("io.coil-kt.coil3:coil-compose:3.7.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("com.google.android.gms:play-services-auth:22.0.0")
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.17")
+    // Goes with @Config(sdk = [34]) and the Robolectric version above.
+    androidForTests("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
 }
