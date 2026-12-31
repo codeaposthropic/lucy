@@ -17,6 +17,7 @@ import app.lucy.data.JsonStore
 import app.lucy.data.Library
 import app.lucy.data.NewSongs
 import app.lucy.data.LyricsFinder
+import app.lucy.data.PcSync
 import app.lucy.data.LyricsRepo
 import app.lucy.data.LyricsSearch
 import app.lucy.data.QueueState
@@ -46,6 +47,7 @@ class LucyApp : Application() {
     lateinit var lyricsFinder: LyricsFinder private set
     lateinit var background: BackgroundWork private set
     lateinit var duplicates: DuplicateFinder private set
+    lateinit var pc: PcSync private set
     lateinit var output: OutputWatcher private set
 
     /** Short notes for the user, shown at the bottom of the screen. */
@@ -73,6 +75,7 @@ class LucyApp : Application() {
         lyricsFinder = LyricsFinder(library, lyrics, settings, covers, importer, scope)
         background = BackgroundWork(this, library, settings, covers, scope)
         duplicates = DuplicateFinder(this, library, settings, importer, scope, ::message)
+        pc = PcSync(this, library, importer, scope, ::message)
         bus.apply(settings.value)
         scope.launch { settings.state.collect(bus::apply) }
         output = OutputWatcher(this) { if (settings.value.followOutput) useProfile(it.profileId) }

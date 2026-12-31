@@ -64,6 +64,8 @@ data class Track(
     val hasLyrics: Boolean = false,
     /** Which generation of the lyrics search has dealt with this song; see LyricsFinder. */
     val lyricSearch: Int = 0,
+    /** Lucy brought this file over from a PC, so she may delete it when the PC says so. */
+    val fromPc: Boolean = false,
 )
 
 @Serializable

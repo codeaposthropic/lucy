@@ -1,0 +1,46 @@
+name: Build Lucy for PC
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: pc
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: pc/go.sum
+      - run: go vet ./... && go test ./...
+      - name: Build Lucy.exe
+        run: CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H=windowsgui" -o Lucy.exe .
+      - name: Start it and see that it answers
+        run: |
+          ./Lucy.exe -quiet -data "$RUNNER_TEMP/lucy" &
+          for i in $(seq 20); do sleep 1; curl -sf http://127.0.0.1:47810/api/hello && break; done
+          curl -sf http://127.0.0.1:47810/ | grep -q "<title>Lucy</title>"
+          curl -sf -H "X-Lucy: 1" -d '{"do":"startWithPC","on":true}' http://127.0.0.1:47810/api/do
+          curl -sf http://127.0.0.1:47810/api/state | grep -q '"startsWithPC":true'
+          curl -sf -H "X-Lucy: 1" -d '{"do":"startWithPC","on":false}' http://127.0.0.1:47810/api/do
+          curl -sf http://127.0.0.1:47810/api/state | grep -q '"startsWithPC":false'
+          curl -sf -H "X-Lucy: 1" -d '{"do":"pair"}' http://127.0.0.1:47810/api/do
+          curl -skf https://127.0.0.1:47801/v1/wait -o /dev/null -w '%{http_code}\n' || test $? = 22
+          curl -sf -H "X-Lucy: 1" -d '{"do":"quit"}' http://127.0.0.1:47810/api/do
+          for i in $(seq 10); do sleep 1; curl -s http://127.0.0.1:47810/api/hello || exit 0; done
+          echo "Lucy did not quit"; exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lucy-pc
+          path: pc/Lucy.exe

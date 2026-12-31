@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import app.lucy.data.PcService
 import app.lucy.ui.DiscoverScreen
 import app.lucy.ui.EqScreen
 import app.lucy.ui.FloatingVideo
@@ -96,11 +97,16 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         model.app.newSongs.look()
+        model.app.pc.hold()
+        model.app.pc.look()
+        // Android may have ended the open line. Only an app on the screen may always start it again.
+        if (model.app.pc.store.value.let { it.always && it.pc != null }) PcService.follow(this, true)
     }
 
     override fun onStop() {
         // YouTube only allows its player to run while it can be seen.
         if (model.now.value.video) model.video.pause()
+        model.app.pc.release()
         super.onStop()
     }
 }
