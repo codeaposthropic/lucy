@@ -35,6 +35,7 @@ import app.lucy.core.Album
 import app.lucy.core.LibraryFilter
 import app.lucy.core.filterTracks
 import app.lucy.core.groupAlbums
+import app.lucy.data.CoverPhase
 
 @Composable
 fun HomeScreen(padding: PaddingValues) {
@@ -62,6 +63,7 @@ fun HomeScreen(padding: PaddingValues) {
             }) { query = it }
         }
         item { ImportCard(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp)) }
+        item { CoverCard(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp)) }
         if (data.tracks.none { it.uri != null }) item {
             Column(Modifier.padding(horizontal = 20.dp).padding(top = 30.dp)) {
                 Label("Bring your music in", Type.title)
@@ -134,3 +136,38 @@ fun ImportCard(modifier: Modifier = Modifier) {
         }
     }
 }
+
+/** Covers being found on YouTube. Nothing shows when there is nothing to say. */
+@Composable
+fun CoverCard(modifier: Modifier = Modifier) {
+    val model = LocalModel.current
+    val covers = model.app.covers
+    val s by covers.status.collectAsState()
+    if (s.hidden) return
+    val (title, note) = when (s.phase) {
+        CoverPhase.LOOKING -> "Finding covers on YouTube" to s.current
+        CoverPhase.NEEDS_WIFI -> "${songs(s.left)} without a cover" to "Lucy finds them on YouTube once you're on Wi-Fi."
+        CoverPhase.TROUBLE -> "YouTube isn't answering" to "${songs(s.left)} still without a cover. Lucy tries again next time."
+        CoverPhase.IDLE -> if (s.found + s.missed == 0) return else
+            (if (s.found == 0) "No covers found" else if (s.found == 1) "Added 1 cover" else "Added ${s.found} covers") to
+                if (s.missed == 0) "From YouTube, saved on this phone." else "${songs(s.missed)} had no clear match. Pick one with Change cover in the song's menu."
+        CoverPhase.OFFLINE, CoverPhase.PAUSED, CoverPhase.OFF -> return
+    }
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Ink.surface).padding(start = 16.dp, top = 8.dp, end = 4.dp, bottom = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Label(title, Type.row)
+                Label(note, Type.small, Ink.soft, lines = if (s.phase == CoverPhase.LOOKING) 1 else 3)
+            }
+            if (s.phase == CoverPhase.LOOKING) Label("${s.left} left", Type.mono, Ink.soft)
+            IconAction(R.drawable.ic_x, if (s.phase == CoverPhase.LOOKING) "Stop finding covers" else "Dismiss", Ink.soft, 18.dp) { if (s.phase == CoverPhase.LOOKING) covers.pause() else covers.dismiss() }
+        }
+        when (s.phase) {
+            CoverPhase.NEEDS_WIFI -> QuietButton("Use mobile data", R.drawable.ic_image, Modifier.padding(top = 8.dp, bottom = 4.dp)) { model.app.settings.update { it.copy(coversOnMobile = true) } }
+            CoverPhase.TROUBLE -> QuietButton("Try again", R.drawable.ic_refresh_cw, Modifier.padding(top = 8.dp, bottom = 4.dp)) { covers.resume() }
+            else -> {}
+        }
+    }
+}
+
+fun songs(n: Int) = if (n == 1) "1 song" else "$n songs"

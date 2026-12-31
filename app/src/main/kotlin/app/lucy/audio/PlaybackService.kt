@@ -65,6 +65,19 @@ class PlaybackService : MediaSessionService() {
                 if (!s.lockScreenLyrics) showLine(NONE)
             }
         }
+        scope.launch { app.library.store.state.collectLatest { refreshArt() } }
+    }
+
+    /** Songs join the queue with the cover they had then. One found later is filled in here. */
+    private fun refreshArt() {
+        val p = players.active
+        val at = p.currentMediaItemIndex
+        for (i in at - 1..at + 1) {
+            if (i !in 0 until p.mediaItemCount) continue
+            val item = p.getMediaItemAt(i)
+            val uri = app.library.artworkUri(app.library.find(item.mediaId.removePrefix(AudioBus.CLIP)) ?: continue)
+            if (uri != item.mediaMetadata.artworkUri) p.replaceMediaItem(i, item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setArtworkUri(uri).build()).build())
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
@@ -80,6 +93,7 @@ class PlaybackService : MediaSessionService() {
             loadLyrics(mediaItem?.mediaId)
             saveQueue()
             mediaItem?.let { restoreTitles(exceptIndex = players.active.currentMediaItemIndex) }
+            refreshArt()
             val timer = app.bus.sleep.value
             if (timer?.endOfTrack == true && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) endSleep()
         }
