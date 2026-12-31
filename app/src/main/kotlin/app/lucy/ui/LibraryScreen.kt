@@ -69,8 +69,8 @@ fun AddMusicButtons() {
             permission.launch(Importer.PERMISSION)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuietButton("Import folder", R.drawable.ic_folder_plus, Modifier.weight(1f)) { folder.launch(null) }
-            QuietButton("Pick files", R.drawable.ic_file_music, Modifier.weight(1f)) { files.launch(arrayOf("audio/*", "application/ogg")) }
+            QuietButton("Import folder", R.drawable.ic_folder_plus, Modifier.weight(1f)) { folder.ask(model, null) }
+            QuietButton("Pick files", R.drawable.ic_file_music, Modifier.weight(1f)) { files.ask(model, arrayOf("audio/*", "application/ogg")) }
         }
         SwitchRowInset("Make a playlist from the folder", playlist) { playlist = it }
     }
@@ -321,7 +321,7 @@ private fun PlaylistDetail(id: String, padding: PaddingValues) {
             DetailTop(p.name, "Playlist", list.firstOrNull()) {
                 PinAction(Pin(PinKind.PLAYLIST, id))
                 IconAction(R.drawable.ic_pencil, "Rename", Ink.soft, 19.dp) { renaming = !renaming }
-                IconAction(R.drawable.ic_share, "Export as M3U8", Ink.soft, 19.dp) { export.launch("${p.name}.m3u8") }
+                IconAction(R.drawable.ic_share, "Export as M3U8", Ink.soft, 19.dp) { export.ask(model, "${p.name}.m3u8") }
                 IconAction(R.drawable.ic_trash_2, "Delete playlist", Ink.soft, 19.dp) { asking = true }
             }
             if (renaming) Field(name, "Playlist name", Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp), action = androidx.compose.ui.text.input.ImeAction.Done, onSubmit = { model.library.rename(id, name); renaming = false }) { name = it }

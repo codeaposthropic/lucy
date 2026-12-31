@@ -104,7 +104,7 @@ private fun SpotifyCard() {
             else "Spotify has no live link that shares dislikes, so Lucy reads the file it gives you. Ask for your account data on Spotify's privacy page, then pick the ZIP it sends you.", Type.body, Ink.soft, lines = 6,
         )
         Buttons {
-            val choose = { pick.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/json", "application/octet-stream")) }
+            val choose = { pick.ask(model, arrayOf("application/zip", "application/x-zip-compressed", "application/json", "application/octet-stream")) }
             if (on) QuietButton("Add a newer file", R.drawable.ic_folder_plus, onClick = choose) else MainButton("Add Spotify file", R.drawable.ic_folder_plus, onClick = choose)
             QuietButton("Get the file", R.drawable.ic_external_link) { model.view("https://www.spotify.com/account/privacy/") }
             if (on) QuietButton("Remove", tint = Ink.soft) { repo.removeSpotify() }

@@ -1,5 +1,7 @@
 package app.lucy.ui
 
+import android.content.ActivityNotFoundException
+import androidx.activity.result.ActivityResultLauncher
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
@@ -224,3 +226,6 @@ fun Modifier.quietClick(label: String, holdLabel: String, onHold: () -> Unit, on
 
 @Composable
 fun Modifier.softClick(onClick: () -> Unit) = clickable(remember { MutableInteractionSource() }, ripple(bounded = false, radius = 28.dp), role = Role.Button, onClick = onClick)
+
+/** Opens Android's file picker. A few phones have none, or it was switched off. */
+fun <T> ActivityResultLauncher<T>.ask(model: LucyModel, input: T) = try { launch(input) } catch (_: ActivityNotFoundException) { model.app.message("The Files app is missing or switched off on this phone") }

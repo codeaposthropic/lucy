@@ -84,10 +84,10 @@ fun BackupSettings() {
     }
     val zips = arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
     // With the permission Lucy finds the music on this phone by herself. Without it the lists still come back.
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { open.launch(zips) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { open.ask(model, zips) }
     SectionTitle("Backup", note = if (s.lastBackup > 0) "Last one: ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(s.lastBackup))}." else "Playlists, likes, names, covers, lyrics, stats and settings in one file. Your music files are not in it.")
     Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        MainButton(busy ?: "Save a backup", R.drawable.ic_archive, enabled = busy == null && data.tracks.isNotEmpty() || busy == null && data.playlists.isNotEmpty()) { save.launch("Lucy backup ${LocalDate.now()}.zip") }
+        MainButton(busy ?: "Save a backup", R.drawable.ic_archive, enabled = busy == null && data.tracks.isNotEmpty() || busy == null && data.playlists.isNotEmpty()) { save.ask(model, "Lucy backup ${LocalDate.now()}.zip") }
         if (busy == null) QuietButton("Restore", R.drawable.ic_archive_restore) { permission.launch(Importer.PERMISSION) }
     }
     Label(result ?: "Keep it in Drive or on a computer. Restoring adds to what is here and removes nothing.", Type.small, if (result != null) accent else Ink.faint, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), lines = 4)
