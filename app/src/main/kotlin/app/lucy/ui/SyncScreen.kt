@@ -188,14 +188,14 @@ private fun LyricSettings() {
     val missing = data.tracks.count { it.lacksLyrics }
     SectionTitle("Lyrics for your songs", note = when (l.phase) {
         LyricsPhase.LOOKING -> "Working on it, ${l.left} left."
-        LyricsPhase.AFTER_COVERS -> "${songs(l.left)} next, after the covers."
+        LyricsPhase.AFTER_COVERS -> "${songs(l.left)} next, once their names are checked."
         LyricsPhase.NEEDS_WIFI -> "${songs(l.left)} waiting for Wi-Fi."
         LyricsPhase.OFFLINE -> "${songs(l.left)} waiting for a connection."
-        LyricsPhase.TROUBLE -> "The lyrics services aren't answering. ${songs(l.left)} waiting."
+        LyricsPhase.TROUBLE -> "A lyrics service didn't answer. ${songs(l.left)} will be tried again."
         else -> if (missing > 0) "${songs(missing)} had no synced lyrics." else "Kept on this phone, so they follow along offline too."
     })
-    SwitchRow("Get synced lyrics", "From YouTube Music, or else LRCLIB, for the songs on this phone. Lucy sends the song's name and artist.", s.autoLyrics) { on -> model.app.settings.update { it.copy(autoLyrics = on) } }
-    if (l.phase == LyricsPhase.TROUBLE) QuietButton("Continue", R.drawable.ic_mic_vocal, Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { model.app.lyricsFinder.retry() }
+    SwitchRow("Get synced lyrics", "For all songs on this phone, without playing them. From YouTube Music, or else LRCLIB. Goes on with Lucy closed, whenever Android allows it. Lucy sends the song's name and artist.", s.autoLyrics) { on -> model.app.settings.update { it.copy(autoLyrics = on) } }
+    if (l.phase == LyricsPhase.TROUBLE) QuietButton("Continue", R.drawable.ic_mic_vocal, Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { model.app.lyricsFinder.resume() }
     else if (l.phase == LyricsPhase.IDLE && missing > 0) QuietButton("Look again", R.drawable.ic_refresh_cw, Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { model.app.lyricsFinder.lookAgain() }
 }
 

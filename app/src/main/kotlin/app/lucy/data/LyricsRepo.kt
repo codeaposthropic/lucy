@@ -26,16 +26,31 @@ class LyricsRepo(
     private val retimed: (String) -> Unit = {},
 ) {
     private val memory = ConcurrentHashMap<String, Lyrics>()
+    /** Songs for which not every service answered. */
+    private val unsure = ConcurrentHashMap.newKeySet<String>()
     private val turns = ConcurrentHashMap<String, Mutex>()
 
     /** Null means there are none. Throws when offline, so the caller can offer a retry. */
     suspend fun find(track: Track): Lyrics? = withContext(Dispatchers.IO) {
         // The player, the lock screen and the background search may all want the same song at once.
-        turns.getOrPut(track.id) { Mutex() }.withLock { memory[track.id] ?: load(track)?.readable()?.also { memory[track.id] = it } }
+        turns.getOrPut(track.id) { Mutex() }.withLock { memory[track.id] ?: fresh(track).lyrics }
     }
 
-    private suspend fun load(track: Track): Lyrics? {
-        if (track.kind == TrackKind.DEMO) return DemoSynth.lyrics(track.id)
+    /** Like [find], but asks again when a service was silent last time, and says whether that is so now. */
+    suspend fun look(track: Track): LyricsSearch.Result = withContext(Dispatchers.IO) {
+        turns.getOrPut(track.id) { Mutex() }.withLock { memory[track.id]?.takeIf { track.id !in unsure }?.let { LyricsSearch.Result(it, true) } ?: fresh(track) }
+    }
+
+    private suspend fun fresh(track: Track): LyricsSearch.Result {
+        val r = load(track)
+        val lyrics = r.lyrics?.readable()?.also { memory[track.id] = it }
+        if (r.complete) unsure -= track.id else unsure += track.id
+        return LyricsSearch.Result(lyrics, r.complete)
+    }
+
+    private suspend fun load(track: Track): LyricsSearch.Result {
+        fun known(lyrics: Lyrics?, complete: Boolean = true) = LyricsSearch.Result(lyrics, complete)
+        if (track.kind == TrackKind.DEMO) return known(DemoSynth.lyrics(track.id))
         val file = File(folder, "${track.id}.lrc")
         val text = if (file.exists()) file.readText() else null
         val saved = text?.let(::parseSavedLrc)
@@ -44,25 +59,25 @@ class LyricsRepo(
         // The words are only turned into other letters for showing, so this looks at how they came.
         val urdu = saved != null && saved.source != SAVED && saved.isUrdu && STAMP !in text!!
         // Before 1.6 Lucy only knew one source and kept bare words when their times were in doubt. Those deserve another look.
-        if (saved != null && !doubtful && !urdu && (saved.synced || saved.source != SAVED)) return saved
+        if (saved != null && !doubtful && !urdu && (saved.synced || saved.source != SAVED)) return known(saved)
         val result = try {
             search.find(track)
         } catch (e: IOException) {
-            return saved ?: throw e
+            return known(saved ?: throw e, false)
         }
-        val found = result.lyrics ?: return saved
+        val found = result.lyrics ?: return known(saved)
         // Lyrics that fit are only traded for ones that fit as well and need no change of letters.
         val better = found.synced && !found.isUrdu && (track.duration <= 0 || found.duration?.let { abs(it - track.duration) <= 2 } == true)
         if (urdu && !doubtful && saved!!.synced && !better) {
             if (result.complete) save(track.id, STAMP + "\n" + text)
-            return saved
+            return known(saved, result.complete)
         }
         // Never trade times for bare words.
-        if (saved?.synced == true && !found.synced) return saved
+        if (saved?.synced == true && !found.synced) return known(saved, result.complete)
         if (saved?.synced == true && saved.duration != found.duration) retimed(track.id)
         // Bare words from half a search are shown, but not kept.
         if (found.synced || result.complete) save(track.id, STAMP + "\n" + found.toLrc())
-        return found
+        return known(found, found.synced || result.complete)
     }
 
     private fun save(id: String, text: String) = try {
