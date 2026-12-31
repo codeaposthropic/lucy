@@ -36,6 +36,7 @@ import app.lucy.core.LibraryFilter
 import app.lucy.core.filterTracks
 import app.lucy.core.groupAlbums
 import app.lucy.data.CoverPhase
+import app.lucy.data.CoverStatus
 
 @Composable
 fun HomeScreen(padding: PaddingValues) {
@@ -147,7 +148,7 @@ fun CoverCard(modifier: Modifier = Modifier) {
     val (title, note) = when (s.phase) {
         CoverPhase.LOOKING -> "Finding covers and names" to s.current
         CoverPhase.NEEDS_WIFI -> "Covers for ${songs(s.left)}" to "Lucy gets them from YouTube Music once you're on Wi-Fi."
-        CoverPhase.TROUBLE -> "YouTube isn't answering" to "${songs(s.left)} still to do. Lucy tries again in a few minutes."
+        CoverPhase.TROUBLE -> (if (s.refusal != null) "YouTube wants a break" else "YouTube isn't answering") to "${songs(s.left)} still to do. ${again(s)}"
         CoverPhase.IDLE -> if (s.found + s.missed == 0) return else
             (if (s.found == 0) "No covers found" else if (s.found == 1) "Added 1 cover" else "Added ${s.found} covers") to
                 if (s.missed == 0) "From YouTube, saved on this phone." else "${songs(s.missed)} had no clear match. Pick one with Change cover in the song's menu."
@@ -169,5 +170,8 @@ fun CoverCard(modifier: Modifier = Modifier) {
         }
     }
 }
+
+/** Why the search stands still and when it goes on. */
+fun again(s: CoverStatus) = s.refusal?.let { "Lucy asked a lot, so she goes on by herself around ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(it.until))}." } ?: "Lucy tries again in a few minutes."
 
 fun songs(n: Int) = if (n == 1) "1 song" else "$n songs"
