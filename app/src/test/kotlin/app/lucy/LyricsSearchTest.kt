@@ -23,11 +23,13 @@ class LyricsSearchTest {
     private val bare = """{"timedLyricsData":[{"lyricLine":"From YouTube"}]}"""
     private val calls = ArrayList<String>()
 
-    private fun search(found: List<VideoCandidate> = listOf(song), lyrics: String? = timed, lrclib: (String) -> String = { throw HttpException(404) }) =
-        LyricsSearch({ found }) { url, json ->
+    private fun search(found: List<VideoCandidate> = listOf(song), lyrics: String? = timed, videos: List<VideoCandidate> = emptyList(), lrclib: (String) -> String = { throw HttpException(404) }) =
+        LyricsSearch({ found }, { videos }) { url, json ->
             calls += url
             when {
+                "/next" in url && "official" in json!! -> """{"browseEndpoint":{"browseId":"MPLYt_video"}}"""
                 "/next" in url -> if (lyrics == null) "{}" else """{"browseEndpoint":{"browseId":"MPLYt_1"}}"""
+                "/browse" in url && "MPLYt_video" in json!! -> timed.replace("From YouTube", "From the video").replace("1000", "15000").replace("2000", "16000")
                 "/browse" in url -> { assertTrue("MPLYt_1" in json!!); lyrics!! }
                 "/search" in url && lrclib("") == "none" -> "[]"
                 else -> lrclib(url).let { if (it == "none") throw HttpException(404) else it }
@@ -53,6 +55,32 @@ class LyricsSearchTest {
         assertTrue(r.lyrics!!.synced); assertEquals(200.0, r.lyrics!!.duration)
     }
 
+    @Test fun `a file made from the video gets the times of the video`() = runBlocking {
+        val video = VideoCandidate("official", "Banjaare - Banjaara Mai Tera (Official Video)", "Banjaare", 192)
+        val r = search(videos = listOf(video)) { "none" }.find(file.copy(duration = 192.4))
+        assertEquals("From the video", r.lyrics!!.lines[0].text); assertEquals(192.0, r.lyrics!!.duration)
+        // The album version needs no second search.
+        assertEquals("From YouTube", search(videos = listOf(video)).find(file).lyrics!!.lines[0].text)
+    }
+
+    @Test fun `lyrics of another length from before are replaced along with their correction`() = runBlocking {
+        val folder = Files.createTempDirectory("lyrics").toFile()
+        val retimed = ArrayList<String>()
+        val long = file.copy(duration = 192.4)
+        val video = VideoCandidate("official", "Banjaara Mai Tera", "Banjaare", 192)
+        File(folder, "f.lrc").writeText("[lucysource:YouTube Music]\n[lucylength:178.0]\n[00:01.00]Early")
+        assertEquals("From the video", LyricsRepo(folder, search(videos = listOf(video)), retimed::add).find(long)!!.lines[0].text)
+        assertEquals(listOf("f"), retimed)
+        // A file brought its own lyrics, or had ones that fit: no search at all.
+        calls.clear()
+        for (text in listOf("[00:01.00]Mine", "[lucysource:x]\n[lucylength:192.0]\n[00:01.00]Mine")) {
+            File(folder, "f.lrc").writeText(text)
+            assertEquals("Mine", LyricsRepo(folder, search(), retimed::add).find(long)!!.lines[0].text)
+        }
+        assertTrue(calls.isEmpty()); assertEquals(1, retimed.size)
+        folder.deleteRecursively(); Unit
+    }
+
     @Test fun `tells no lyrics from no answer`() = runBlocking {
         assertNull(search(lyrics = null) { "none" }.find(file).lyrics)
         assertFailsWith<IOException> { search(lyrics = "<html>") { throw IOException("offline") }.find(file) }
@@ -62,7 +90,7 @@ class LyricsSearchTest {
 
     @Test fun `keeps lyrics for offline and replaces old bare words`() = runBlocking {
         val folder = Files.createTempDirectory("lyrics").toFile()
-        val offline = LyricsSearch({ throw IOException("offline") }) { _, _ -> throw IOException("offline") }
+        val offline = LyricsSearch({ throw IOException("offline") }, { emptyList() }) { _, _ -> throw IOException("offline") }
         File(folder, "f.lrc").writeText("Old words")
         assertEquals("Old words", LyricsRepo(folder, offline).find(file)!!.lines[0].text)
         assertTrue(LyricsRepo(folder, search()).find(file)!!.synced)

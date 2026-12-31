@@ -72,6 +72,9 @@ class Tags {
 
 /** Reads tags, artwork and stream facts by looking at the content, never at the file extension. */
 object TagReader {
+    /** True for an MP3 whose bitrate changes along the way and that carries only a rough table for seeking. */
+    fun isVariableMp3(src: ByteSource) = Id3.isVariable(src)
+
     /** Null when the bytes are not a known audio container. */
     fun read(src: ByteSource): Tags? {
         val head = src.read(0, 64)
@@ -277,6 +280,14 @@ internal object Id3 {
         var i = 0
         while (i < b.size) { out.write(b[i].toInt()); if (b.u8(i) == 0xFF && i + 1 < b.size && b[i + 1] == 0.toByte()) i++; i++ }
         return out.toByteArray()
+    }
+
+    fun isVariable(src: ByteSource): Boolean {
+        val head = src.read(0, 10)
+        val start = if (head.size == 10 && head.ascii(0, 3) == "ID3") 10L + (6..9).fold(0) { a, i -> a shl 7 or (head.u8(i) and 0x7F) } else 0L
+        // The table sits in the first frame. "Info" in the same place means a constant bitrate.
+        val frame = src.read(start, 4096)
+        return (0..frame.size - 4).any { i -> frame.u8(i) == 'X'.code && frame.ascii(i, 4) == "Xing" || frame.u8(i) == 'V'.code && frame.ascii(i, 4) == "VBRI" }
     }
 
     /** Sample rate and a duration (exact when a Xing header is there) from the first MPEG frame. */

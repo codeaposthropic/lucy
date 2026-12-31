@@ -91,6 +91,12 @@ class Catalog(private val youtubeKey: () -> String) {
         return rankCandidates(found, song, duration)
     }
 
+    /** YouTube Music's videos of a song. An official one has lyrics timed to itself, intro and all. */
+    suspend fun musicVideos(song: SongName): List<VideoCandidate> {
+        val query = "${song.artist} ${song.title}".trim()
+        return cached("v:$query", 6 * 60) { YouTubeMusic.parse(Http.text(YouTubeMusic.URL, mapOf("User-Agent" to Http.DESKTOP), json = YouTubeMusic.request(query, videos = true))) }
+    }
+
     private suspend fun byApi(query: String, key: String): List<VideoCandidate> {
         val api = "https://www.googleapis.com/youtube/v3"
         val ids = YouTube.parseApiSearch(Http.text("$api/search?part=id&type=video&videoEmbeddable=true&maxResults=12&q=${Http.enc(query)}&key=${Http.enc(key)}"))

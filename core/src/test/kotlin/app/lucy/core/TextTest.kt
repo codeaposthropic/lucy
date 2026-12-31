@@ -228,7 +228,7 @@ class TextTest {
 
     @Test fun `lines lyrics up with a file of another length`() {
         val l = Lyrics(true, listOf(LyricLine(30.0, "One")), "x", 200.0)
-        assertTrue(l.needsLiningUp(230.0)); assertEquals(false, l.needsLiningUp(203.0)); assertEquals(false, l.copy(duration = null).needsLiningUp(230.0)); assertEquals(false, l.needsLiningUp(0.0))
+        assertTrue(l.needsLiningUp(230.0)); assertEquals(false, l.needsLiningUp(201.5)); assertEquals(false, l.copy(duration = null).needsLiningUp(230.0)); assertEquals(false, l.needsLiningUp(0.0))
         // A 25 second intro, heard through headphones that lag.
         val t = LyricTiming(latencyMs = 200); val nudged = t.copy(nudgeMs = t.nudgeFor(30.0, 55.0))
         assertEquals(0, activeLine(l.lines, nudged.lyricTime(55.0))); assertEquals(-1, activeLine(l.lines, nudged.lyricTime(54.9)))
@@ -238,7 +238,7 @@ class TextTest {
     @Test fun `prefers the cut of a song that is as long as the file`() {
         fun v(id: String, title: String, artist: String, d: Int) = VideoCandidate(id, title, artist, d)
         val song = v("album", "Song", "Band & Guest", 420)
-        val found = listOf(song, v("film", "Song (From \"Film\")", "Guest", 326), v("other", "Song", "Else", 327), v("live", "Song (Live)", "Band", 327), v("tune", "Tune", "Band", 327))
-        assertEquals(listOf("film", "album"), cutsOf(song, found, 327.0).map { it.videoId })
+        val found = listOf(song, v("film", "Song (From \"Film\")", "Guest", 326), v("other", "Song", "Else", 327), v("live", "Song (Live)", "Band", 327), v("tune", "Tune", "Band", 327), v("video", "Band - Song (Official Music Video)", "Band", 440))
+        assertEquals(listOf("film", "album", "video"), cutsOf(song, found, 327.0).map { it.videoId }); assertEquals("video", cutsOf(song, found, 440.0)[0].videoId)
     }
 }
