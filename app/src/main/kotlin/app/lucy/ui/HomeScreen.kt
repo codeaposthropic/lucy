@@ -34,7 +34,13 @@ import app.lucy.R
 import app.lucy.core.Album
 import app.lucy.core.LibraryFilter
 import app.lucy.core.filterTracks
+import app.lucy.core.Track
+import app.lucy.core.fill
 import app.lucy.core.groupAlbums
+import app.lucy.core.groupArtists
+import app.lucy.data.LibraryData
+import app.lucy.data.Pin
+import app.lucy.data.PinKind
 import app.lucy.data.CoverPhase
 import app.lucy.data.CoverStatus
 
@@ -46,6 +52,9 @@ fun HomeScreen(padding: PaddingValues) {
     val settings by model.settings.collectAsState()
     val demos = remember(data.demoLikes) { model.library.demoTracks(data) }
     val albums = remember(data.tracks) { groupAlbums(data.tracks.filter { it.uri != null }).sortedByDescending { a -> a.tracks.maxOf { it.addedAt } }.take(12) }
+    val pins = remember(data) { shownPins(data, model) }
+    val day by model.app.mixes.store.state.collectAsState()
+    val mixes = remember(day, data.tracks) { day.mixes.filter { m -> m.trackIds.count { model.library.find(it) != null } >= 5 } }
     var query by remember { mutableStateOf("") }
     LazyColumn(contentPadding = padding, modifier = Modifier.fillMaxSize()) {
         item {
@@ -72,6 +81,15 @@ fun HomeScreen(padding: PaddingValues) {
                 AddMusicButtons()
             }
         }
+        if (pins.isNotEmpty()) {
+            item { SectionTitle("Pinned") }
+            item { Shelf(pins, { it.pin.toString() }) { p -> Tile(p.name, p.note, p.cover) { model.open(p.page) } } }
+        }
+        if (mixes.isNotEmpty()) {
+            item { SectionTitle("Made for today", note = "From your own songs. New every day, also without internet.") }
+            item { Shelf(mixes, { it.id }) { m -> Tile(m.name, m.note, m.trackIds.firstNotNullOfOrNull(model.library::find)) { model.open(Detail.OfMix(m.id)) } } }
+        }
+        if (data.tracks.isNotEmpty()) item { ListeningCard(Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp)) }
         if (albums.isNotEmpty()) {
             item { SectionTitle("Recently added") }
             item { AlbumShelf(albums) }
@@ -81,7 +99,7 @@ fun HomeScreen(padding: PaddingValues) {
             item { SectionTitle("Collections") }
             items(counts) { (kind, name) ->
                 val n = remember(data, kind) { filterTracks(data.tracks, kind, "").size }
-                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button) { model.detail = Detail.Smart(kind); model.tab = Tab.LIBRARY }.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button) { model.open(Detail.Smart(kind)) }.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                     Label(name, Type.row, modifier = Modifier.weight(1f))
                     Label("$n", Type.mono, Ink.faint)
                     Glyph(R.drawable.ic_chevron_right, Ink.faint, 18.dp, Modifier.padding(start = 10.dp))
@@ -93,12 +111,63 @@ fun HomeScreen(padding: PaddingValues) {
     }
 }
 
+private class Pinned(val pin: Pin, val name: String, val note: String, val cover: Track?, val page: Detail)
+
+/** What is pinned, newest first. A pin whose album or artist is gone right now is skipped, not forgotten. */
+private fun shownPins(data: LibraryData, model: LucyModel): List<Pinned> {
+    if (data.pins.isEmpty()) return emptyList()
+    val albums by lazy { groupAlbums(data.tracks).associateBy { it.key } }
+    val artists by lazy { groupArtists(data.tracks).associateBy { it.key } }
+    return data.pins.asReversed().mapNotNull { p ->
+        when (p.kind) {
+            PinKind.PLAYLIST -> data.playlists.firstOrNull { it.id == p.key }?.let { Pinned(p, it.name, "Playlist", it.trackIds.firstNotNullOfOrNull(model.library::find), Detail.OfPlaylist(it.id)) }
+            PinKind.SMART -> data.smart.firstOrNull { it.id == p.key }?.let { Pinned(p, it.name, "Smart playlist", it.fill(data.tracks, model.app.listening.value, System.currentTimeMillis()).firstOrNull(), Detail.OfRules(it.id)) }
+            PinKind.ALBUM -> albums[p.key]?.let { Pinned(p, it.title, it.artist, it.tracks[0], Detail.OfAlbum(it.key)) }
+            PinKind.ARTIST -> artists[p.key]?.let { Pinned(p, it.name, "Artist", it.tracks[0], Detail.OfArtist(it.key)) }
+        }
+    }
+}
+
+@Composable
+private fun <T> Shelf(list: List<T>, key: (T) -> Any, tile: @Composable (T) -> Unit) {
+    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) { items(list, key = key) { tile(it) } }
+}
+
+@Composable
+private fun Tile(name: String, note: String, cover: Track?, onClick: () -> Unit) {
+    Column(Modifier.width(124.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick)) {
+        Cover(cover, Modifier.fillMaxWidth())
+        Label(name, Type.row, modifier = Modifier.padding(top = 8.dp))
+        Label(note, Type.small, Ink.soft, lines = 2)
+    }
+}
+
+/** Leads to the listening stats. Around New Year it is about the whole year. */
+@Composable
+private fun ListeningCard(modifier: Modifier) {
+    val model = LocalModel.current
+    val heard by model.app.listening.state.collectAsState()
+    val today = java.time.LocalDate.now()
+    val year = if (today.monthValue == 1) today.year - 1 else today.year
+    val recap = (today.monthValue == 12 || today.monthValue == 1) && heard.months.keys.any { it.startsWith("$year") }
+    val month = today.toString().take(7)
+    val minutes = heard.days.filterKeys { it.startsWith(month) }.values.sum() / 60
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Ink.surface).clickable(role = Role.Button) { model.open(Detail.Stats) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Glyph(if (recap) R.drawable.ic_sparkles else R.drawable.ic_chart_column, accent)
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Label(if (recap) "Your $year in music" else "Your listening", Type.row)
+            Label(if (minutes == 0) "Top songs and artists, counted on this phone" else "${spell(minutes)} this month", Type.small, Ink.soft)
+        }
+        Glyph(R.drawable.ic_chevron_right, Ink.faint, 18.dp)
+    }
+}
+
 @Composable
 fun AlbumShelf(albums: List<Album>) {
     val model = LocalModel.current
     LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         items(albums, key = { it.key }) { a ->
-            Column(Modifier.width(138.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { model.open(a); model.tab = Tab.LIBRARY }) {
+            Column(Modifier.width(138.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { model.open(a) }) {
                 Cover(a.tracks[0], Modifier.fillMaxWidth())
                 Label(a.title, Type.row, modifier = Modifier.padding(top = 8.dp))
                 Label(a.artist, Type.small, Ink.soft)

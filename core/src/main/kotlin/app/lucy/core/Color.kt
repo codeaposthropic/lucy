@@ -50,6 +50,15 @@ object ArtColor {
         return out
     }
 
+    /** The same colour, dark enough to read on a light page. */
+    fun onLight(rgb: Int): Int {
+        val (h, s, l0) = toHsl(rgb)
+        var l = l0.coerceAtMost(0.5)
+        var out = fromHsl(h, s, l)
+        while (contrast(out, 0xFAF9F6) < 4.6 && l > 0.1) { l -= 0.02; out = fromHsl(h, s, l) }
+        return out
+    }
+
     /** Text colour for use on top of [rgb]. */
     fun inkOn(rgb: Int) = if (contrast(rgb, BASE) >= contrast(rgb, 0xFFFFFF)) BASE else 0xFFFFFF
 

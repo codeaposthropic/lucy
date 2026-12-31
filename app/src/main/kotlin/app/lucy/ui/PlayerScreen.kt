@@ -63,6 +63,7 @@ import app.lucy.core.Lyrics
 import app.lucy.core.Track
 import app.lucy.core.activeLine
 import app.lucy.core.quality
+import app.lucy.core.romanise
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -112,7 +113,7 @@ fun currentLine(offset: Int = 0): String {
     if (model.needsTap(now, lyrics, settings)) return ""
     val position = rememberPosition()
     val index by remember(lyrics, settings, now.mediaId) { derivedStateOf { activeLine(lyrics.lines, model.lyricTime(position.value)) } }
-    return lyrics.lines.getOrNull(index + offset)?.text.orEmpty()
+    return lyrics.lines.getOrNull(index + offset)?.text.orEmpty().let { if (settings.latinLyrics) romanise(it) else it }
 }
 
 /** The full-screen player on a phone, and the docked right column on a wide screen. */
@@ -173,7 +174,7 @@ private fun Header(now: Now, docked: Boolean) {
                 Box(Modifier.height(48.dp).softClick { model.panel = p }.padding(horizontal = 13.dp), contentAlignment = Alignment.Center) { Label(name, Type.row, color) }
             }
         }
-        IconAction(R.drawable.ic_ellipsis_vertical, "More") { now.track?.let { model.sheet = Sheet.TrackMenu(it) } }
+        IconAction(R.drawable.ic_ellipsis_vertical, "More") { now.track?.let { model.sheet = Sheet.TrackMenu(it, playing = true) } }
     }
 }
 
@@ -191,6 +192,8 @@ private fun LivePair(modifier: Modifier) {
 private fun Controls(track: Track, now: Now) {
     val model = LocalModel.current
     val settings by model.settings.collectAsState()
+    val data by model.library.store.state.collectAsState()
+    val castTo by model.app.cast.playingOn.collectAsState()
     val a = LocalAccent.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 26.dp).padding(bottom = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -198,7 +201,7 @@ private fun Controls(track: Track, now: Now) {
                 Label(track.title, Type.title)
                 Label(track.artist, Type.body, Ink.soft, Modifier.padding(top = 2.dp))
             }
-            val liked = model.library.find(track.id)?.liked == true
+            val liked = remember(data, track.id) { model.library.find(track.id)?.liked == true }
             IconAction(if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart, if (liked) "Unlike" else "Like", if (liked) a.color else Ink.soft) { model.library.toggleLike(track) }
         }
         Spacer(Modifier.height(8.dp))
@@ -217,13 +220,13 @@ private fun Controls(track: Track, now: Now) {
             Row(Modifier.weight(1f).height(48.dp).clickable(role = Role.Button, onClickLabel = "Choose output profile") { model.sheet = Sheet.Devices }, verticalAlignment = Alignment.CenterVertically) {
                 Glyph(profileIcon(settings.activeProfile), Ink.soft, 17.dp)
                 Column(Modifier.padding(start = 9.dp)) {
-                    Label(settings.profile.name, Type.small, Ink.soft)
-                    Label(if (now.video) "YouTube sound skips the EQ" else if (now.clip) "30s clip through your EQ" else quality(track), Type.mono, Ink.faint)
+                    Label(castTo ?: settings.profile.name, Type.small, if (castTo != null) accent else Ink.soft)
+                    Label(if (castTo != null) "Playing over Wi-Fi" else if (now.video) "YouTube sound skips the EQ" else if (now.clip) "30s clip through your EQ" else (if (settings.speed != 1f) "%.2f×  ".format(java.util.Locale.ROOT, settings.speed) else "") + quality(track), Type.mono, Ink.faint)
                 }
             }
-            if (!now.video) AbSwitch(settings.tuned) { on -> model.app.settings.update { it.copy(tuned = on) } }
+            if (!now.video && castTo == null) AbSwitch(settings.tuned) { on -> model.app.settings.update { it.copy(tuned = on) } }
             IconAction(R.drawable.ic_moon, "Sleep timer", if (model.app.bus.sleep.collectAsState().value != null) a.color else Ink.soft, 19.dp) { model.sheet = Sheet.Sleep }
-            IconAction(R.drawable.ic_lock, "Lock screen preview", Ink.soft, 19.dp) { model.sheet = Sheet.LockScreen }
+            if (!now.video) IconAction(R.drawable.ic_cast, "Play on a TV or speaker", if (castTo != null) a.color else Ink.soft, 19.dp) { model.sheet = Sheet.Cast }
         }
     }
 }
@@ -243,7 +246,7 @@ fun AbSwitch(tuned: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) 
 }
 
 fun profileIcon(id: String) = when (id) {
-    "airpods" -> R.drawable.ic_bluetooth; "sony" -> R.drawable.ic_headphones; "dac" -> R.drawable.ic_usb; "speaker" -> R.drawable.ic_smartphone; else -> R.drawable.ic_cable
+    "airpods" -> R.drawable.ic_bluetooth; "sony" -> R.drawable.ic_headphones; "dac" -> R.drawable.ic_usb; "speaker" -> R.drawable.ic_smartphone; "iem" -> R.drawable.ic_cable; else -> R.drawable.ic_headphones
 }
 
 /** Leaves room for the video, which floats above every screen so that it never has to reload. */
@@ -278,6 +281,14 @@ private fun LyricsPanel(track: Track, now: Now) {
                 LyricState.Loading, LyricState.Idle -> Label("Looking for lyrics", Type.body, Ink.faint, Modifier.align(Alignment.Center))
                 LyricState.None -> Empty("No lyrics found", "YouTube Music and LRCLIB have none for this song. Put a .lrc file with the same name next to the music file and import the folder again.", R.drawable.ic_mic_vocal)
                 LyricState.Offline -> Empty("Couldn't look up the lyrics", "Check the connection. Once Lucy has them, they stay on this phone.", R.drawable.ic_wifi_off) { QuietButton("Try again", R.drawable.ic_refresh_cw) { model.loadLyrics(track) } }
+            }
+            if (state is LyricState.Ready) {
+                val settings by model.settings.collectAsState()
+                val busy by model.translating.collectAsState()
+                Box(Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 6.dp).clip(CircleShape).background(Ink.raised)) {
+                    if (busy) CircularProgressIndicator(Modifier.padding(14.dp).size(20.dp), color = accent, strokeWidth = 2.dp)
+                    else IconAction(R.drawable.ic_languages, "Translate the lyrics", if (settings.translateTo.isNotEmpty() || settings.latinLyrics) accent else Ink.soft, 20.dp) { model.sheet = Sheet.Translate }
+                }
             }
         }
         val lyrics = (state as? LyricState.Ready)?.lyrics
@@ -320,6 +331,8 @@ private fun LyricLines(lyrics: Lyrics, now: Now) {
     val position = rememberPosition()
     val aligned = !model.needsTap(now, lyrics, settings)
     val active by remember(lyrics, settings, now.mediaId) { derivedStateOf { if (lyrics.synced && aligned) activeLine(lyrics.lines, model.lyricTime(position.value)) else -1 } }
+    val translation by model.translation.collectAsState()
+    val texts = remember(lyrics, settings.latinLyrics) { lyrics.lines.map { if (settings.latinLyrics) romanise(it.text) else it.text } }
     var touched by remember { mutableLongStateOf(0L) }
     LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) touched = System.currentTimeMillis() } }
     LaunchedEffect(active) {
@@ -336,13 +349,15 @@ private fun LyricLines(lyrics: Lyrics, now: Now) {
                 when { !lyrics.synced || !aligned -> Ink.text; on -> accent; abs(i - active) <= 1 -> Ink.soft; else -> Ink.faint.copy(alpha = 0.7f) }, tween(200), label = "line",
             )
             val scale by animateFloatAsState(if (on) 1f else 0.94f, tween(220), label = "scale")
-            androidx.compose.material3.Text(
-                line.text.ifEmpty { if (lyrics.synced) "♪" else "" }, color = color, style = if (lyrics.synced) Type.lyric else Type.row, overflow = TextOverflow.Visible,
-                modifier = Modifier.fillMaxWidth()
+            Column(
+                Modifier.fillMaxWidth()
                     .then(if (lyrics.synced) Modifier.quietClick(if (now.clip || !aligned) "Match this line to the song" else "Play from here", "Match this line to the song", { touched = 0; model.lineUp(line.time) }) { touched = 0; model.tapLine(line.time) } else Modifier)
                     .graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
                     .padding(horizontal = 26.dp, vertical = if (lyrics.synced) 9.dp else 3.dp),
-            )
+            ) {
+                androidx.compose.material3.Text(texts[i].ifEmpty { if (lyrics.synced) "♪" else "" }, color = color, style = if (lyrics.synced) Type.lyric else Type.row, overflow = TextOverflow.Visible)
+                translation[line.text.trim()]?.let { androidx.compose.material3.Text(it, Modifier.padding(top = 2.dp), color = if (on) Ink.soft else Ink.faint, style = if (lyrics.synced) Type.row else Type.small) }
+            }
         }
     }
 }
@@ -354,6 +369,15 @@ private fun QueuePanel(now: Now) {
     val seen = HashMap<String, Int>()
     val rows = remember(now.queue) { now.queue.map { id -> val n = seen.merge(id, 1, Int::plus)!!; "$id#$n" to id } }
     val drag = rememberReorder(list) { from, to -> model.moveInQueue(from, to) }
+    val settings by model.settings.collectAsState()
+    Column(Modifier.fillMaxSize()) {
+    if (!now.video) Row(Modifier.fillMaxWidth().padding(start = 26.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).height(48.dp).clickable(role = Role.Switch) { model.app.settings.update { it.copy(autoplay = !it.autoplay) } }, verticalAlignment = Alignment.CenterVertically) {
+            Glyph(R.drawable.ic_infinity, if (settings.autoplay) accent else Ink.faint, 19.dp)
+            Label(if (settings.autoplay) "Similar songs follow" else "Stops after the last song", Type.small, Ink.soft, Modifier.padding(start = 10.dp))
+        }
+        IconAction(R.drawable.ic_history, "Earlier queues", Ink.soft, 19.dp) { model.sheet = Sheet.Queues }
+    }
     LazyColumn(state = list, contentPadding = PaddingValues(vertical = 12.dp), modifier = Modifier.fillMaxSize()) {
         itemsIndexed(rows, key = { _, r -> r.first }) { i, (key, id) ->
             val track = model.library.find(id.removePrefix(AudioBus.CLIP)) ?: return@itemsIndexed
@@ -367,5 +391,6 @@ private fun QueuePanel(now: Now) {
                 if (!now.video) Box(Modifier.then(drag.handle(key)).size(48.dp), contentAlignment = Alignment.Center) { Glyph(R.drawable.ic_grip_vertical, Ink.faint, 19.dp) }
             }
         }
+    }
     }
 }

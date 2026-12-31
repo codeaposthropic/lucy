@@ -22,10 +22,12 @@ import app.lucy.audio.SleepTimer
 import app.lucy.core.Album
 import app.lucy.core.ArtColor
 import app.lucy.core.Artist
+import app.lucy.core.DeviceProfile
 import app.lucy.core.EqPreset
 import app.lucy.core.EqSettings
 import app.lucy.core.Lyrics
 import app.lucy.core.needsLiningUp
+import app.lucy.core.SmartPlaylist
 import app.lucy.core.SongName
 import app.lucy.core.Track
 import app.lucy.core.TrackKind
@@ -33,9 +35,11 @@ import app.lucy.core.VideoCandidate
 import app.lucy.core.isFull
 import app.lucy.core.parseVideoId
 import app.lucy.core.shuffleAround
+import app.lucy.data.SavedQueue
 import app.lucy.data.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -78,10 +82,15 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
 
     // Navigation. One phone, one hand, so the state is small.
     var tab by mutableStateOf(Tab.HOME)
-    var detail by mutableStateOf<Detail?>(null)
+    /** The pages opened in the library, the visible one last. */
+    var details by mutableStateOf(emptyList<Detail>())
+    val detail get() = details.lastOrNull()
     var playerOpen by mutableStateOf(false)
     var panel by mutableStateOf(Panel.ART)
     var sheet by mutableStateOf<Sheet?>(null)
+    /** Ids of the songs ticked in the library, or null while nothing is being selected. */
+    var picked by mutableStateOf<Set<String>?>(null)
+        private set
     var search by mutableStateOf("")
     /** The pages opened in Discover, the visible one last. */
     var artists by mutableStateOf(emptyList<Artist>())
@@ -154,7 +163,8 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
             tint(track)
             app.analyzer.want(track)
             next.queue.getOrNull(next.index + 1)?.let(library::find)?.let(app.analyzer::want)
-        } else if (before?.coverFile != track.coverFile || before?.coverUrl != track.coverUrl) tint(track)
+        } else if (track.hasLyrics && before?.hasLyrics == false && lyrics.value !is LyricState.Ready) loadLyrics(track)
+        if (!changed && (before?.coverFile != track.coverFile || before?.coverUrl != track.coverUrl)) tint(track)
     }
 
     private fun tint(track: Track) = viewModelScope.launch {
@@ -165,13 +175,40 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
     fun loadLyrics(track: Track) {
         lyricJob?.cancel()
         lyrics.value = LyricState.Loading
+        translation.value = emptyMap()
         lyricJob = viewModelScope.launch {
             lyrics.value = try {
                 app.lyrics.find(track)?.let { LyricState.Ready(it) } ?: LyricState.None
             } catch (_: java.io.IOException) {
                 LyricState.Offline
             }
+            translate()
         }
+    }
+
+    /** Lines of the lyrics with their translation, when one is wanted. */
+    val translation = MutableStateFlow<Map<String, String>>(emptyMap())
+    val translating = MutableStateFlow(false)
+    private var translateJob: Job? = null
+
+    private fun translate() {
+        translateJob?.cancel()
+        translation.value = emptyMap()
+        val track = now.value.track ?: return
+        val to = app.settings.value.translateTo
+        val lines = (lyrics.value as? LyricState.Ready)?.lyrics?.lines ?: return
+        if (to.isEmpty()) return
+        translateJob = viewModelScope.launch {
+            translating.value = true
+            try { translation.value = app.translator.translate(track.id, lines.map { it.text }, to) }
+            catch (_: java.io.IOException) { app.message("Couldn't translate the lyrics. Check the connection.") }
+            finally { translating.value = false }
+        }
+    }
+
+    fun translateTo(language: String) {
+        app.settings.update { it.copy(translateTo = language) }
+        translate()
     }
 
     // ---- Playing ----
@@ -203,7 +240,34 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
 
     private var starting: Job? = null
 
-    private fun start(ids: List<String>, index: Int) {
+    /** The queue that is about to go, with its place, can be found again under "Earlier queues". */
+    private fun keepQueue(next: List<String>) {
+        val c = controller ?: return
+        val ids = List(c.mediaItemCount) { c.getMediaItemAt(it).mediaId }
+        if (ids.size < 2 || ids.any { it.startsWith(AudioBus.CLIP) } || ids.toSet() == next.toSet()) return
+        val q = SavedQueue(java.util.UUID.randomUUID().toString(), ids, c.currentMediaItemIndex, c.currentPosition / 1000.0, System.currentTimeMillis())
+        app.queues.update { it.with(q) }
+    }
+
+    /** Puts the queue as it is now with the earlier ones, where it stays until it is deleted. */
+    fun keepNow() {
+        keepQueue(emptyList())
+        val c = controller ?: return
+        val ids = List(c.mediaItemCount) { c.getMediaItemAt(it).mediaId }.toSet()
+        app.queues.update { l -> l.copy(list = l.list.map { if (it.mediaIds.toSet() == ids) it.copy(kept = true) else it }) }
+    }
+
+    /** Goes on with an earlier queue at the second it had reached. */
+    fun resume(q: SavedQueue) {
+        val ids = q.mediaIds.filter { library.find(it)?.isFull == true }
+        if (ids.isEmpty()) return app.message("Those songs are no longer here")
+        val at = q.mediaIds.getOrNull(q.index)?.let(ids::indexOf) ?: -1
+        start(ids, at.coerceAtLeast(0), if (at >= 0) q.position else 0.0)
+        app.queues.update { l -> l.copy(list = l.list.map { if (it.id == q.id) it.copy(at = System.currentTimeMillis()) else it }) }
+    }
+
+    private fun start(ids: List<String>, index: Int, from: Double = 0.0) {
+        keepQueue(ids)
         stopVideo()
         unshuffled = null
         starting?.cancel()
@@ -218,9 +282,9 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
             val waiting = missing - ids[first]
             val ready = ids - waiting.toSet()
             withPlayer { c ->
-                // stop() drops every buffer of the previous song, and the position is always explicit: 0:00.
+                // stop() drops every buffer of the previous song, and the position is always explicit: 0:00, except for an earlier queue.
                 c.stop()
-                c.setMediaItems(ready.map(::item), ready.indexOf(ids[first]), 0L)
+                c.setMediaItems(ready.map(::item), ready.indexOf(ids[first]), (from * 1000).toLong())
                 c.prepare()
                 c.play()
             }
@@ -286,6 +350,13 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
     fun moveInQueue(from: Int, to: Int) = withPlayer { it.moveMediaItem(from, to) }
     fun removeFromQueue(index: Int) = withPlayer { it.removeMediaItem(index) }
 
+    /** Takes songs out of the library, and out of the queue. A song without an entry could no longer be paused from here. */
+    fun remove(tracks: List<Track>) {
+        val ids = tracks.mapTo(HashSet()) { it.id }
+        controller?.let { c -> for (i in c.mediaItemCount - 1 downTo 0) if (c.getMediaItemAt(i).mediaId.removePrefix(AudioBus.CLIP) in ids) c.removeMediaItem(i) }
+        for (t in tracks) { app.downloads.cancel(t.id); library.remove(t) }
+    }
+
     fun enqueue(tracks: List<Track>, next: Boolean) {
         val list = tracks.filter { it.isFull }
         if (list.isEmpty()) return app.message("Only full songs can be queued. Play this one with YouTube.")
@@ -308,7 +379,11 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
         playerOpen = true
     }
 
+    private var videoClock: Job? = null
+
     private fun openVideo() {
+        videoClock?.cancel()
+        videoClock = viewModelScope.launch { while (true) { now.value.let { if (it.video && it.playing && it.track != null) app.heard(it.track, video.position()) }; delay(500) } }
         controller?.pause()
         val track = videoQueue.getOrNull(videoIndex) ?: return
         video.finding()
@@ -335,6 +410,7 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
     fun stopVideo() {
         if (!now.value.video) return
         videoJob?.cancel()
+        videoClock?.cancel()
         video.stop()
         now.value = Now()
         refresh()
@@ -342,7 +418,11 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
 
     private fun onVideo(s: VideoState) {
         if (!now.value.video) return
-        if (s.status == VideoStatus.ENDED) return videoStep(1)
+        if (s.status == VideoStatus.ENDED) {
+            // After the last video nothing plays any more, so the screen may switch off.
+            now.value = now.value.copy(playing = false, loading = false)
+            return if (videoIndex + 1 in videoQueue.indices) videoStep(1) else Unit
+        }
         now.value = now.value.copy(playing = s.status == VideoStatus.PLAYING, loading = s.status == VideoStatus.FINDING || s.status == VideoStatus.BUFFERING)
     }
 
@@ -388,7 +468,37 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
         it.copy(nudges = if (v == 0) it.nudges - track.id else it.nudges + (track.id to v))
     }
 
+    // ---- Selecting ----
+
+    fun pick(id: String) { picked = picked?.let { if (id in it) it - id else it + id } }
+    /** Starts selecting. After that it ticks the whole list, and then clears it. */
+    fun pickAll(tracks: List<Track>) {
+        val ids = tracks.mapTo(LinkedHashSet()) { it.id }
+        picked = when { picked == null -> emptySet(); picked!!.containsAll(ids) -> picked!! - ids; else -> picked!! + ids }
+    }
+    fun startPicking(track: Track) { picked = setOf(track.id) }
+    fun stopPicking() { picked = null }
+
     // ---- Sound ----
+
+    /** Makes a sound of its own for one pair of headphones, used by itself whenever they connect. */
+    fun saveHeadphones(name: String, hint: String, eq: EqSettings) {
+        val id = "own-${System.currentTimeMillis()}"
+        val out = app.output.current
+        val device = out.name.takeIf { out.profileId != "speaker" }
+        val title = name.trim().ifEmpty { device ?: "My earphones" }
+        app.settings.update { s ->
+            s.copy(
+                customPresets = s.customPresets + EqPreset(id, title, eq, custom = true),
+                profiles = s.profiles.map { if (device != null && it.device == device) it.copy(device = null) else it } + DeviceProfile(id, title, hint, id, latencyMs = if (device == null) 0 else s.profile.latencyMs, device = device),
+                activeProfile = id, tuned = true,
+            )
+        }
+    }
+    fun deleteProfile(id: String) {
+        app.settings.update { s -> s.copy(profiles = s.profiles.filter { it.id != id }) }
+        app.useProfile(app.profileFor(app.output.current))
+    }
 
     fun setEq(eq: EqSettings) = app.settings.update { s -> s.withProfile { it.copy(eq = eq) } }
     fun usePreset(id: String) = app.settings.update { s -> s.withProfile { it.copy(presetId = id, eq = null) } }
@@ -405,7 +515,10 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
     fun sleepAtEnd() { app.bus.sleep.value = SleepTimer(null, true) }
 
     fun open(artist: Artist) { if (artists.lastOrNull()?.id != artist.id) artists = artists + artist; tab = Tab.DISCOVER }
-    fun open(album: Album) { detail = Detail.OfAlbum(album.key) }
+    fun open(album: Album) = open(Detail.OfAlbum(album.key))
+    /** Opens a page on top of the one that is shown. */
+    fun open(d: Detail) { if (details.lastOrNull() != d) details = details + d; tab = Tab.LIBRARY }
+    fun back() { details = details.dropLast(1) }
 
     override fun onCleared() {
         video.release()
@@ -417,6 +530,12 @@ sealed interface Detail {
     data class OfAlbum(val key: String) : Detail
     data class OfPlaylist(val id: String) : Detail
     data class Smart(val kind: app.lucy.core.LibraryFilter) : Detail
+    data class OfMix(val id: String) : Detail
+    data class OfRules(val id: String) : Detail
+    data class OfArtist(val key: String) : Detail
+    data class OfGenre(val key: String) : Detail
+    data class OfFolder(val key: String) : Detail
+    data object Stats : Detail
 }
 
 /** Ten minutes, in milliseconds: enough for any intro. */
@@ -425,10 +544,18 @@ private const val MAX_NUDGE = 600_000
 enum class Panel { ART, LYRICS, QUEUE }
 
 sealed interface Sheet {
-    data class TrackMenu(val track: Track, val playlistId: String? = null) : Sheet
+    data class TrackMenu(val track: Track, val playlistId: String? = null, /** Opened from the player. */ val playing: Boolean = false) : Sheet
     data class AddTo(val tracks: List<Track>) : Sheet
     data class Covers(val track: Track) : Sheet
-    data class Names(val track: Track) : Sheet
+    data class Edit(val tracks: List<Track>) : Sheet
+    /** Null makes a new one. */
+    data class Rules(val list: SmartPlaylist?) : Sheet
+    data object Queues : Sheet
+    data object Earphones : Sheet
+    data object Tune : Sheet
+    data object Cast : Sheet
+    data object Speed : Sheet
+    data object Translate : Sheet
     data object Devices : Sheet
     data object Sleep : Sheet
     data object LockScreen : Sheet

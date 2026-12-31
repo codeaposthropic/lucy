@@ -48,7 +48,7 @@ object Artwork {
     fun hue(t: Track): Double = if (t.kind == TrackKind.DEMO) DemoSynth.hue(t.id).toDouble() else ((t.album.ifEmpty { t.title } + t.artist).hashCode() and 0xFFFF) % 360.0
     fun drawn(t: Track) = ArtColor.fromHsl(hue(t), 0.45, 0.62)
 
-    private suspend fun bitmap(context: Context, library: Library, track: Track, size: Int) =
+    suspend fun bitmap(context: Context, library: Library, track: Track, size: Int) =
         library.artwork(track)?.let {
             (SingletonImageLoader.get(context).execute(ImageRequest.Builder(context).data(it).size(size).allowHardware(false).build()) as? SuccessResult)?.image?.toBitmap()
         }
@@ -103,10 +103,12 @@ fun Backdrop(track: Track?, modifier: Modifier = Modifier, strength: Float = 0.5
         shown = value
     }
     val fallback = track?.let { Color(0xFF000000 or Artwork.drawn(it).toLong()) } ?: Ink.base
+    // Dark text stands on it in the light look, so the picture steps back there.
+    val seen = if (Ink.light) strength * 0.6f else strength
     Box(modifier.background(Ink.base)) {
         Crossfade(shown ?: loaded, animationSpec = tween(900), label = "backdrop") { image ->
-            if (image != null) Image(image, null, Modifier.fillMaxSize().alpha(strength), contentScale = ContentScale.Crop, filterQuality = FilterQuality.High)
-            else Box(Modifier.fillMaxSize().alpha(strength * 0.6f).background(Brush.verticalGradient(listOf(fallback.copy(alpha = 0.55f), Color.Transparent))))
+            if (image != null) Image(image, null, Modifier.fillMaxSize().alpha(seen), contentScale = ContentScale.Crop, filterQuality = FilterQuality.High)
+            else Box(Modifier.fillMaxSize().alpha(seen * 0.6f).background(Brush.verticalGradient(listOf(fallback.copy(alpha = 0.55f), Color.Transparent))))
         }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Ink.base.copy(alpha = 0.25f), 0.55f to Ink.base.copy(alpha = 0.72f), 1f to Ink.base)))
     }

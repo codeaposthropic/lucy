@@ -130,10 +130,9 @@ class FeaturesTest {
 
     @Test fun `beats meet when songs are joined`() {
         val m = assertNotNull(beatMatch(124f, 0.1f, 200.0, 128f, 0.3f))
-        // A second later in real time both must be at the same place within a beat.
-        val old = ((201.0 - 0.1) * 124 / 60) % 1
-        val new = ((m.start + m.speed - 0.3) * 128 / 60 + 8) % 1
-        assertTrue(abs(old - new) < 0.01 || abs(old - new) > 0.99, "$old $new")
+        // Started on the beat, they still meet three seconds later. Late by a tenth of a second, the new one is behind.
+        assertEquals(0.0, m.beatsApart(200 + m.untilBeat + 3, m.first + 3 * m.speed), 1e-6)
+        assertTrue(m.beatsApart(200 + m.untilBeat + 3.1, m.first + 3 * m.speed) in 0.19..0.22)
         assertNull(beatMatch(90f, 0f, 1.0, 128f, 0f))
         assertNotNull(beatMatch(87f, 0f, 1.0, 174f, 0f))
     }

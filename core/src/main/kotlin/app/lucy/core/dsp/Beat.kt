@@ -52,7 +52,9 @@ class BeatTracker(private val sampleRate: Int, private val channels: Int) {
         var sum = 0.0
         for (i in 0 until n) { sum += onset[i]; if (i >= RATE) sum -= onset[i - RATE]; flat[i] = max(0.0, onset[i] - sum / minOf(i + 1, RATE)).toFloat() }
         val power = (0 until n).sumOf { flat[it].toDouble() * flat[it] }
-        if (power <= 0) return null
+        // Beats are few and strong. A held note flutters a little all the time, and that repeats perfectly too.
+        val mean = flat.sum() / n
+        if (power / n < 0.0025 || power / n < 3 * mean * mean) return null
         fun match(lag: Int): Double { if (lag >= n) return 0.0; var s = 0.0; for (i in lag until n) s += flat[i] * flat[i - lag].toDouble(); return s / power }
         // Several beats at once make the match sharper than one beat does.
         val at = DoubleArray(RATE * 60 / SLOWEST * 4 + 8) { if (it < RATE / 5) 0.0 else match(it) }
@@ -95,21 +97,34 @@ class BeatTracker(private val sampleRate: Int, private val channels: Int) {
 }
 
 /** How to join two songs on the beat. */
-class BeatMatch(/** Speed for the new song while both play. */ val speed: Float, /** Where the new song starts, in seconds. */ val start: Double)
+class BeatMatch(
+    /** Speed for the new song while both play. */
+    val speed: Float,
+    /** The new song's first beat, in seconds. It starts there. */
+    val first: Double,
+    /** Seconds until the old song's next beat, where the new one should start. */
+    val untilBeat: Double,
+    private val oldBpm: Float, private val oldBeat: Float, private val newBpm: Float,
+) {
+    val newBeatSeconds get() = 60.0 / newBpm
 
-/**
- * The new song starts at one of its own beats just when the old one, at [position], reaches one of its beats.
- * Null when the tempos are too far apart to be bent together unheard.
- */
-fun beatMatch(oldBpm: Float?, oldBeat: Float, position: Double, newBpm: Float?, newBeat: Float, delay: Double = 0.0): BeatMatch? {
+    /** How many of its own beats the new song is behind, between -0.5 and 0.5. */
+    fun beatsApart(old: Double, new: Double): Double {
+        // Counted in the slower of the two when one runs at half the other's tempo.
+        val ratio = newBpm * speed / oldBpm
+        val a = (old - oldBeat) * oldBpm / 60 * ratio
+        val b = (new - first) * newBpm / 60
+        val d = (a - b) % 1.0
+        return if (d > 0.5) d - 1 else if (d < -0.5) d + 1 else d
+    }
+}
+
+/** Null when the tempos are too far apart to be bent together unheard, or one song has no steady beat. */
+fun beatMatch(oldBpm: Float?, oldBeat: Float, position: Double, newBpm: Float?, newBeat: Float): BeatMatch? {
     if (oldBpm == null || newBpm == null || oldBpm <= 0 || newBpm <= 0) return null
     // Half and double time fit as well.
     val speed = listOf(1f, 2f, 0.5f).map { oldBpm / newBpm * it }.minBy { abs(it - 1) }
     if (abs(speed - 1) > 0.08f) return null
-    val old = 60.0 / oldBpm
-    val left = ((oldBeat - (position + delay)) % old + old) % old
-    val new = 60.0 / newBpm
-    // Sounding from here, the song gets to its first beat in [left] seconds.
-    val start = ((newBeat - left * speed) % new + new) % new
-    return BeatMatch(speed, start)
+    val period = 60.0 / oldBpm
+    return BeatMatch(speed, newBeat.toDouble(), ((oldBeat - position) % period + period) % period, oldBpm, oldBeat, newBpm)
 }

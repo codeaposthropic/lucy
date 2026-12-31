@@ -33,7 +33,7 @@ val LUCY_AUDIO: AudioAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MED
 
 class LucyRenderers(context: Context, private val bus: AudioBus) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink =
-        LucyAudioSink(DefaultAudioSink.Builder(context).setEnableFloatOutput(true).build(), bus)
+        LucyAudioSink(DefaultAudioSink.Builder(context).setEnableFloatOutput(true).setEnableAudioOutputPlaybackParameters(true).build(), bus)
 
     override fun buildAudioRenderers(
         context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector, enableDecoderFallback: Boolean,

@@ -4,6 +4,11 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.lucy.data.Look
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -21,15 +26,26 @@ import androidx.compose.ui.unit.sp
 import app.lucy.R
 import app.lucy.core.ArtColor
 
+class Palette(val base: Color, val surface: Color, val raised: Color, val line: Color, val text: Color, val soft: Color, val faint: Color)
+
+private val Night = Palette(Color(0xFF050507), Color(0xFF0F0F13), Color(0xFF19191F), Color(0xFF26262E), Color(0xFFF3F2EF), Color(0xFFABAAB2), Color(0xFF7F7E89))
+private val Day = Palette(Color(0xFFFAF9F6), Color(0xFFF0EEE9), Color(0xFFE6E3DC), Color(0xFFD3CFC6), Color(0xFF17161A), Color(0xFF4C4A52), Color(0xFF6A6871))
+
+/** The colours that are not the accent. Every screen reads them here, so one change repaints them all. */
 object Ink {
-    val base = Color(0xFF050507)
-    val surface = Color(0xFF0F0F13)
-    val raised = Color(0xFF19191F)
-    val line = Color(0xFF26262E)
-    val text = Color(0xFFF3F2EF)
-    val soft = Color(0xFFABAAB2)
-    val faint = Color(0xFF7F7E89)
+    var light by mutableStateOf(false)
+    private val now get() = if (light) Day else Night
+    val base get() = now.base
+    val surface get() = now.surface
+    val raised get() = now.raised
+    val line get() = now.line
+    val text get() = now.text
+    val soft get() = now.soft
+    val faint get() = now.faint
 }
+
+/** What can be chosen instead of the cover's colour. */
+val COLORS = listOf("Sand" to 0xC9B79C, "Rose" to 0xE58FA3, "Coral" to 0xEF8F6B, "Gold" to 0xE0B84C, "Mint" to 0x7CC9A2, "Sky" to 0x7DB4E6, "Violet" to 0xB39BE8)
 
 @OptIn(ExperimentalTextApi::class)
 private fun family(id: Int, vararg weights: Int) = FontFamily(weights.map { Font(id, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it))) })
@@ -58,11 +74,15 @@ val accent: Color @Composable get() = LocalAccent.current.color
 
 /** The cover's colour glides everywhere at once: one animation at the root, read by every control. */
 @Composable
-fun LucyTheme(rgb: Int, content: @Composable () -> Unit) {
+fun LucyTheme(cover: Int, look: Look, fixed: Int?, content: @Composable () -> Unit) {
+    val system = isSystemInDarkTheme()
+    val light = look == Look.LIGHT || look == Look.SYSTEM && !system
+    if (Ink.light != light) Ink.light = light
+    val rgb = (fixed ?: cover).let { if (light) ArtColor.onLight(it) else it }
     val color by animateColorAsState(Color(0xFF000000 or rgb.toLong()), tween(900), label = "accent")
     val ink by animateColorAsState(Color(0xFF000000 or ArtColor.inkOn(rgb).toLong()), tween(900), label = "ink")
     MaterialTheme(
-        colorScheme = darkColorScheme(
+        colorScheme = (if (light) lightColorScheme() else darkColorScheme()).copy(
             primary = color, onPrimary = ink, background = Ink.base, onBackground = Ink.text, surface = Ink.surface, onSurface = Ink.text,
             surfaceContainerLow = Ink.surface, surfaceContainerHigh = Ink.raised, onSurfaceVariant = Ink.soft, outline = Ink.line, outlineVariant = Ink.line,
         ),

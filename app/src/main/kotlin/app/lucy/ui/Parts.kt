@@ -58,6 +58,8 @@ import app.lucy.core.Track
 import app.lucy.core.TrackKind
 import app.lucy.core.formatTime
 import app.lucy.core.isFull
+import app.lucy.core.isMissing
+import androidx.compose.material3.AlertDialog
 import app.lucy.core.quality
 
 @Composable
@@ -168,8 +170,11 @@ fun Field(value: String, hint: String, modifier: Modifier = Modifier, @DrawableR
 fun TrackRow(track: Track, playing: Boolean, modifier: Modifier = Modifier, number: Int? = null, playlistId: String? = null, extra: @Composable RowScope.() -> Unit = {}, onPlay: () -> Unit) {
     val model = LocalModel.current
     val menu = { model.sheet = Sheet.TrackMenu(track, playlistId) }
+    val picked = if (model.tab == Tab.LIBRARY && !model.playerOpen) model.picked else null
+    val on = picked != null && track.id in picked
+    val tap = when { picked != null -> { { model.pick(track.id) } }; track.isMissing -> { { model.app.message("The file of this song isn't on this phone. Copy it here, then tap Find music on this phone.") } }; else -> onPlay }
     Row(
-        modifier.fillMaxWidth().combinedClickable(onClickLabel = "Play", onLongClick = menu, onLongClickLabel = "More", onClick = onPlay).padding(start = 20.dp, top = 7.dp, bottom = 7.dp),
+        modifier.fillMaxWidth().background(if (on) Ink.raised else Color.Transparent).combinedClickable(onClickLabel = if (picked != null) "Select" else "Play", onLongClick = if (picked != null) tap else menu, onLongClickLabel = "More", onClick = tap).alpha(if (track.isMissing) 0.55f else 1f).padding(start = 20.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (number != null) Label("$number", Type.mono, if (playing) accent else Ink.faint, Modifier.width(30.dp))
@@ -179,13 +184,22 @@ fun TrackRow(track: Track, playing: Boolean, modifier: Modifier = Modifier, numb
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (track.kind == TrackKind.REMOTE && track.uri != null) Glyph(R.drawable.ic_check, accent, 13.dp, Modifier.padding(end = 4.dp))
                 Label(track.artist, Type.small, Ink.soft, Modifier.weight(1f, fill = false))
-                Label(if (track.isFull && track.kind != TrackKind.REMOTE) "  ${quality(track)}" else "  ${formatTime(track.duration)}", Type.mono, Ink.faint)
+                Label(if (track.isMissing) "  Not on this phone" else if (track.isFull && track.kind != TrackKind.REMOTE) "  ${quality(track)}" else "  ${formatTime(track.duration)}", Type.mono, Ink.faint)
             }
         }
+        if (picked != null) { Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Glyph(if (on) R.drawable.ic_circle_check else R.drawable.ic_circle, if (on) accent else Ink.faint) }; return@Row }
         extra()
         IconAction(R.drawable.ic_ellipsis_vertical, "More for ${track.title}", Ink.faint, 19.dp, onClick = menu)
     }
 }
+
+/** For the few things that can't be taken back. */
+@Composable
+fun Ask(title: String, body: String, yes: String, close: () -> Unit, act: () -> Unit) = AlertDialog(
+    onDismissRequest = close, containerColor = Ink.surface,
+    title = { Label(title, Type.title, lines = 3) }, text = { Label(body, Type.body, Ink.soft, lines = 5) },
+    confirmButton = { MainButton(yes) { close(); act() } }, dismissButton = { QuietButton("Cancel", onClick = close) },
+)
 
 @Composable
 fun Empty(title: String, body: String, @DrawableRes icon: Int, modifier: Modifier = Modifier, action: @Composable () -> Unit = {}) {

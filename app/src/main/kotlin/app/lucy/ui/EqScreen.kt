@@ -50,7 +50,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
 import app.lucy.R
+import app.lucy.core.EqPoint
 import app.lucy.core.EqSettings
+import app.lucy.core.dsp.MAX_POINTS
 import app.lucy.core.GainMode
 import app.lucy.core.dsp.BAND_HZ
 import app.lucy.core.dsp.EQ_RANGE_DB
@@ -60,6 +62,7 @@ import app.lucy.core.dsp.curve
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 private fun db(v: Float) = if (abs(v) < 0.05f) "0.0" else "%+.1f".format(java.util.Locale.ROOT, v)
@@ -92,9 +95,12 @@ fun EqScreen(padding: PaddingValues) {
             for (p in s.presets) Choice(p.name, s.profile.presetId == p.id && s.profile.eq == null) { model.usePreset(p.id) }
         }
         PresetTools()
+        QuietButton("Set up your own earphones", R.drawable.ic_headphones, Modifier.padding(horizontal = 20.dp).padding(top = 10.dp)) { model.sheet = Sheet.Earphones }
         Spacer(Modifier.height(8.dp))
         LineSlider("Bass shelf", "105 Hz", s.eq.bass) { model.setEq(s.eq.copy(bass = it)) }
         LineSlider("Air shelf", "10 kHz", s.eq.air) { model.setEq(s.eq.copy(air = it)) }
+
+        FineFilters(s.eq)
 
         SectionTitle("Headroom")
         SwitchRow("Automatic preamp", "Lowers the level by exactly the tallest boost, so the EQ can't clip.", s.autoPreamp) { on -> update { it.copy(autoPreamp = on, manualPreampDb = preamp) } }
@@ -109,6 +115,9 @@ fun EqScreen(padding: PaddingValues) {
         LineSlider("Volume", "On top of the phone's volume", s.volume, range = 0f..1f, text = { "${(it * 100).roundToInt()}%" }, step = 0.01f, zero = 1f) { v -> update { it.copy(volume = v) } }
         LineSlider("Crossfade", "Between songs", s.crossfadeSeconds.toFloat(), range = 0f..12f, text = { if (it < 0.5f) "Off" else "${it.roundToInt()} s" }, step = 1f) { v -> update { it.copy(crossfadeSeconds = v.roundToInt()) } }
         SwitchRow("Keep albums gapless", "Songs from the same album join without a gap or a fade.", s.gaplessAlbums) { on -> update { it.copy(gaplessAlbums = on) } }
+        SwitchRow("Mix on the beat", "During a crossfade the next song starts on the beat, at the same tempo, like a DJ would. Songs without a steady beat, or too far apart, fade as usual." + if (s.crossfadeSeconds == 0) " Turns on a crossfade of 8 seconds." else "", s.beatMatch) { on -> update { it.copy(beatMatch = on, crossfadeSeconds = if (on && it.crossfadeSeconds == 0) 8 else it.crossfadeSeconds) } }
+        SwitchRow("Go on with similar songs", "When the queue ends, Lucy picks songs that fit from your library and from the free music on Audius.", s.autoplay) { on -> update { it.copy(autoplay = on) } }
+        Setting("Speed and pitch", if (s.speed == 1f && s.pitch == 0f) "As recorded" else "%.2f×, %+.1f semitones".format(java.util.Locale.ROOT, s.speed, s.pitch)) { QuietButton("Change", R.drawable.ic_gauge, Modifier.padding(horizontal = 20.dp)) { model.sheet = Sheet.Speed } }
         SwitchRow("Keep playing over games", "Other apps' sound won't pause Lucy. Calls still do.", s.playOverOthers) { on -> update { it.copy(playOverOthers = on) } }
         SwitchRow("Lyrics on the lock screen", "The line being sung takes the title's place on the lock screen and Bluetooth displays.", s.lockScreenLyrics) { on -> update { it.copy(lockScreenLyrics = on) } }
         Spacer(Modifier.height(20.dp))
@@ -121,6 +130,25 @@ private fun Setting(title: String, note: String, content: @Composable () -> Unit
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 10.dp)) { Label(title, Type.row); Label(note, Type.small, Ink.faint, lines = 3) }
         content()
     }
+}
+
+/** Parametric filters: any frequency, any width. */
+@Composable
+private fun FineFilters(eq: EqSettings) {
+    val model = LocalModel.current
+    fun set(points: List<EqPoint>) = model.setEq(eq.copy(points = points))
+    SectionTitle("Fine filters", note = "Up to $MAX_POINTS on top of the ten bands, at any frequency and width.")
+    for ((i, p) in eq.points.withIndex()) {
+        fun change(n: EqPoint) = set(eq.points.toMutableList().also { it[i] = n })
+        Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Label("Filter ${i + 1}", Type.row, accent, Modifier.weight(1f))
+            IconAction(R.drawable.ic_trash_2, "Remove filter ${i + 1}", Ink.faint, 18.dp) { set(eq.points.filterIndexed { k, _ -> k != i }) }
+        }
+        LineSlider("Frequency", "", log10(p.hz), range = 1.301f..4.301f, text = { v -> 10f.pow(v).let { if (it >= 1000) "%.1f kHz".format(java.util.Locale.ROOT, it / 1000) else "${it.roundToInt()} Hz" } }, step = 0.01f) { change(p.copy(hz = 10f.pow(it))) }
+        LineSlider("Gain", "", p.gain) { change(p.copy(gain = it)) }
+        LineSlider("Width (Q)", "Higher is narrower", log10(p.q), range = -0.523f..1f, text = { "%.2f".format(java.util.Locale.ROOT, 10f.pow(it)) }, step = 0.01f) { change(p.copy(q = 10f.pow(it))) }
+    }
+    if (eq.points.size < MAX_POINTS) QuietButton("Add a filter", R.drawable.ic_plus, Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { set(eq.points + EqPoint(listOf(1000f, 3000f, 200f, 6000f, 60f, 9000f)[eq.points.size], 0f)) }
 }
 
 @Composable

@@ -62,6 +62,7 @@ import app.lucy.ui.LocalModel
 import app.lucy.ui.LucyModel
 import app.lucy.ui.LucyTheme
 import app.lucy.ui.MiniPlayer
+import app.lucy.ui.PickBar
 import app.lucy.ui.PlayerScreen
 import app.lucy.ui.Sheets
 import app.lucy.ui.SyncScreen
@@ -91,11 +92,13 @@ class MainActivity : ComponentActivity() {
         if (intent.action != Intent.ACTION_SEND) return
         model.sharedLink = intent.getStringExtra(Intent.EXTRA_TEXT)
         model.tab = Tab.SYNC
+        model.playerOpen = false
     }
 
     override fun onStart() {
         super.onStart()
         model.app.newSongs.look()
+        model.app.mixes.look()
     }
 
     override fun onStop() {
@@ -109,6 +112,7 @@ class MainActivity : ComponentActivity() {
 fun LucyRoot(model: LucyModel) {
     val rgb by model.accent.collectAsState()
     val now by model.now.collectAsState()
+    val settings by model.settings.collectAsState()
     val activity = androidx.activity.compose.LocalActivity.current
     LaunchedEffect(now.video && now.playing) {
         val window = activity?.window ?: return@LaunchedEffect
@@ -117,7 +121,12 @@ fun LucyRoot(model: LucyModel) {
     CompositionLocalProvider(LocalModel provides model) {
         GoogleSignInHost()
         TrashHost()
-        LucyTheme(rgb) {
+        LucyTheme(rgb, settings.look, settings.color) {
+            val light = Ink.light
+            LaunchedEffect(light) {
+                val bars = if (light) SystemBarStyle.light(0, 0) else SystemBarStyle.dark(0)
+                (activity as? ComponentActivity)?.enableEdgeToEdge(bars, bars)
+            }
             BoxWithConstraints(Modifier.fillMaxSize().background(Ink.base)) { if (maxWidth >= 840.dp) Wide(model) else Phone(model) }
         }
     }
@@ -141,17 +150,18 @@ private fun Phone(model: LucyModel) {
     val now by model.now.collectAsState()
     val bars = WindowInsets.systemBars.asPaddingValues()
     val mini = if (now.track != null) 68.dp else 0.dp
-    BackHandler(model.detail != null || model.tab != Tab.HOME) { if (model.detail != null && model.tab == Tab.LIBRARY) model.detail = null else model.tab = Tab.HOME }
+    BackHandler(model.tab != Tab.HOME) { if (model.picked != null && model.tab == Tab.LIBRARY) model.stopPicking() else if (model.detail != null && model.tab == Tab.LIBRARY) model.back() else model.tab = Tab.HOME }
     Box(Modifier.fillMaxSize()) {
-        Screen(model.tab, PaddingValues(top = bars.calculateTopPadding(), bottom = bars.calculateBottomPadding() + 64.dp + mini + 24.dp))
+        Screen(model.tab, PaddingValues(top = bars.calculateTopPadding(), bottom = bars.calculateBottomPadding() + 64.dp + mini + 24.dp + if (model.picked != null && model.tab == Tab.LIBRARY) 60.dp else 0.dp))
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             Message(model)
+            if (model.tab == Tab.LIBRARY) PickBar(Modifier.padding(horizontal = 10.dp).padding(bottom = 6.dp))
             MiniPlayer(Modifier.padding(horizontal = 10.dp).padding(bottom = 6.dp))
             Row(Modifier.fillMaxWidth().background(Ink.base).padding(bottom = bars.calculateBottomPadding()).height(64.dp)) {
                 for (t in Tab.entries) {
                     val on = model.tab == t
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().selectable(on, role = Role.Tab) { if (on && t == Tab.LIBRARY) model.detail = null; if (on && t == Tab.DISCOVER) model.artists = emptyList(); model.tab = t },
+                        Modifier.weight(1f).fillMaxHeight().selectable(on, role = Role.Tab) { if (on && t == Tab.LIBRARY) model.details = emptyList(); if (on && t == Tab.DISCOVER) model.artists = emptyList(); model.tab = t },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                     ) {
                         Glyph(icon(t), if (on) accent else Ink.faint, 22.dp)
@@ -174,7 +184,7 @@ private fun Phone(model: LucyModel) {
 @Composable
 private fun Wide(model: LucyModel) {
     val bars = WindowInsets.systemBars.asPaddingValues()
-    BackHandler(model.detail != null) { model.detail = null }
+    BackHandler((model.detail != null || model.picked != null) && model.tab == Tab.LIBRARY) { if (model.picked != null) model.stopPicking() else model.back() }
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
             Column(Modifier.width(196.dp).fillMaxHeight().background(Ink.surface).padding(top = bars.calculateTopPadding() + 20.dp, start = 10.dp, end = 10.dp)) {
@@ -182,14 +192,14 @@ private fun Wide(model: LucyModel) {
                 for (t in Tab.entries) {
                     val on = model.tab == t
                     Row(
-                        Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(10.dp)).background(if (on) Ink.raised else Ink.surface).selectable(on, role = Role.Tab) { model.detail = null; if (on) model.artists = emptyList(); model.tab = t }.padding(horizontal = 12.dp),
+                        Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(10.dp)).background(if (on) Ink.raised else Ink.surface).selectable(on, role = Role.Tab) { model.details = emptyList(); if (on) model.artists = emptyList(); model.tab = t }.padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) { Glyph(icon(t), if (on) accent else Ink.faint, 20.dp); Label(t.label, Type.row, if (on) Ink.text else Ink.soft, Modifier.padding(start = 14.dp)) }
                 }
             }
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 Screen(model.tab, PaddingValues(top = bars.calculateTopPadding(), bottom = bars.calculateBottomPadding() + 40.dp))
-                Box(Modifier.align(Alignment.BottomCenter)) { Message(model) }
+                Column(Modifier.align(Alignment.BottomCenter)) { Message(model); if (model.tab == Tab.LIBRARY) PickBar(Modifier.padding(10.dp)) }
             }
             PlayerScreen(docked = true, Modifier.width(390.dp).fillMaxHeight())
         }

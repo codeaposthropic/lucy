@@ -4,11 +4,9 @@ import android.util.AtomicFile
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.KSerializer
@@ -18,14 +16,15 @@ import java.io.File
 val AppJson = Json { ignoreUnknownKeys = true; encodeDefaults = false; coerceInputValues = true }
 
 /** State kept in memory and mirrored to one JSON file. Writes are atomic, so a crash never leaves half a file. */
-@OptIn(FlowPreview::class)
 class JsonStore<T : Any>(private val file: File, private val serializer: KSerializer<T>, default: T, scope: CoroutineScope) {
-    private val flow = MutableStateFlow(load() ?: default)
+    private val loaded = load() ?: default
+    private val flow = MutableStateFlow(loaded)
     val state: StateFlow<T> = flow
     val value get() = flow.value
 
     init {
-        scope.launch(Dispatchers.IO) { flow.drop(1).debounce(400).collect { write(it) } }
+        // Not a debounce: a long import changes the library many times a second, and waiting for a quiet moment would save nothing until its end.
+        scope.launch(Dispatchers.IO) { flow.collect { if (it !== loaded) { delay(400); write() } } }
     }
 
     fun update(change: (T) -> T) = flow.update(change)

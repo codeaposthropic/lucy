@@ -40,8 +40,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lucy.R
-import app.lucy.core.cleanTitle
-import androidx.compose.ui.text.input.ImeAction
 import app.lucy.data.lacksCover
 import app.lucy.core.SongName
 import app.lucy.core.Track
@@ -68,7 +66,14 @@ fun Sheets() {
                 is Sheet.TrackMenu -> TrackMenu(sheet)
                 is Sheet.AddTo -> AddTo(sheet.tracks)
                 is Sheet.Covers -> Covers(sheet.track)
-                is Sheet.Names -> Names(sheet.track)
+                is Sheet.Edit -> EditDetails(sheet.tracks)
+                is Sheet.Rules -> Rules(sheet.list)
+                Sheet.Queues -> Queues()
+                Sheet.Earphones -> FindEarphones()
+                Sheet.Tune -> TuneByEar()
+                Sheet.Cast -> CastTo()
+                Sheet.Speed -> SpeedAndPitch()
+                Sheet.Translate -> TranslateLyrics()
                 Sheet.Devices -> Devices()
                 Sheet.Sleep -> Sleep()
                 Sheet.AddMusic -> Column(Modifier.padding(horizontal = 20.dp)) { Label("Add music", Type.title, modifier = Modifier.padding(bottom = 14.dp)); AddMusicButtons() }
@@ -107,10 +112,17 @@ private fun TrackMenu(sheet: Sheet.TrackMenu) {
         Cover(t, Modifier.size(54.dp))
         Column(Modifier.padding(start = 14.dp)) { Label(t.title, Type.title); Label(listOf(t.artist, t.album).filter { it.isNotEmpty() }.joinToString("  ·  "), Type.small, Ink.soft) }
     }
+    if (sheet.playing) {
+        Action(R.drawable.ic_gauge, "Speed and pitch") { close(Sheet.Speed) }
+        Action(R.drawable.ic_languages, "Translate the lyrics", "Also in English letters") { close(Sheet.Translate) }
+        Action(R.drawable.ic_history, "Earlier queues") { close(Sheet.Queues) }
+        Action(R.drawable.ic_lock, "Lock screen preview") { close(Sheet.LockScreen) }
+    }
     if (t.isFull) {
         Action(R.drawable.ic_list_music, "Play next") { close(); model.enqueue(listOf(t), true) }
         Action(R.drawable.ic_plus, "Add to queue") { close(); model.enqueue(listOf(t), false) }
     }
+    if (saved && model.tab == Tab.LIBRARY && !model.playerOpen) Action(R.drawable.ic_square_check_big, "Select more songs") { close(); model.startPicking(t) }
     if (t.kind == TrackKind.REMOTE && !saved) Action(R.drawable.ic_library, "Save to library") { model.library.save(t); close(); model.app.message("Saved") }
     Action(if (t.liked) R.drawable.ic_heart_filled else R.drawable.ic_heart, if (t.liked) "Unlike" else "Like") { model.library.toggleLike(t); close() }
     // Saving comes before playlists: a playlist only remembers a song, it does not make it play offline.
@@ -126,9 +138,9 @@ private fun TrackMenu(sheet: Sheet.TrackMenu) {
     if (t.kind != TrackKind.DEMO) {
         Action(R.drawable.ic_monitor_play, "Full song on YouTube", "In Lucy, with synced lyrics. Pauses when the screen is off.") { close(); model.playVideo(t) }
         Action(R.drawable.ic_external_link, "Open in YouTube Music") { close(); model.openInYouTubeMusic(t) }
-        if (saved && t.kind == TrackKind.LOCAL) Action(R.drawable.ic_pencil, "Edit song and artist") { close(Sheet.Names(t)) }
+        if (saved) Action(R.drawable.ic_pencil, "Edit details", "Song, artist, album, genre and year") { close(Sheet.Edit(listOf(t))) }
         if (saved) Action(R.drawable.ic_image, "Change cover") { close(Sheet.Covers(t)) }
-        if (saved) Action(R.drawable.ic_trash_2, "Remove from library", if (t.kind == TrackKind.LOCAL) "The file stays on your phone" else null) { model.library.remove(t); close() }
+        if (saved) Action(R.drawable.ic_trash_2, "Remove from library", if (t.kind == TrackKind.LOCAL) "The file stays on your phone" else null) { model.remove(listOf(t)); close() }
     }
 }
 
@@ -137,34 +149,11 @@ private fun AddTo(tracks: List<Track>) {
     val model = LocalModel.current
     val data by model.library.store.state.collectAsState()
     Label("Add to playlist", Type.title, modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 12.dp))
-    NewPlaylist(Modifier.padding(horizontal = 20.dp), tracks) { model.sheet = null }
-    for (p in data.playlists) Action(R.drawable.ic_list_music, p.name, "${p.trackIds.size} songs") { model.library.addTo(p.id, tracks); model.sheet = null; model.app.message("Added to ${p.name}") }
+    NewPlaylist(Modifier.padding(horizontal = 20.dp), tracks) { model.sheet = null; model.stopPicking() }
+    for (p in data.playlists) Action(R.drawable.ic_list_music, p.name, songs(p.trackIds.size)) { model.library.addTo(p.id, tracks); model.sheet = null; model.stopPicking(); model.app.message("Added to ${p.name}") }
 }
 
 private enum class CoverSource(val label: String) { YOUTUBE("YouTube"), OFFICIAL("Album art") }
-
-/** For the songs Lucy cannot be sure of. The file itself is not changed. */
-@Composable
-private fun Names(track: Track) {
-    val model = LocalModel.current
-    var title by remember { mutableStateOf(track.title) }
-    var artist by remember { mutableStateOf(if (track.artist == "Unknown artist") "" else track.artist) }
-    Column(Modifier.padding(horizontal = 20.dp)) {
-        Label("Edit song and artist", Type.title, modifier = Modifier.padding(bottom = 12.dp))
-        Label("Song", Type.small, Ink.faint, Modifier.padding(bottom = 6.dp))
-        Field(title, "Song name", action = ImeAction.Next) { title = it }
-        Label("Artist", Type.small, Ink.faint, Modifier.padding(top = 12.dp, bottom = 6.dp))
-        Field(artist, "Artist name", action = ImeAction.Done) { artist = it }
-        if (artist.isNotBlank()) QuietButton("Swap them", R.drawable.ic_arrow_up_down, Modifier.padding(top = 12.dp)) { val song = artist; artist = cleanTitle(title); title = song }
-        MainButton("Save", modifier = Modifier.padding(vertical = 16.dp), enabled = title.isNotBlank()) {
-            model.library.change(track.id) {
-                // The new names are also a new chance to find a cover and lyrics.
-                it.copy(title = title.trim(), artist = artist.trim().ifEmpty { "Unknown artist" }, namesByHand = true, coverSearch = if (it.lacksCover) 0 else it.coverSearch, lyricSearch = if (it.hasLyrics) it.lyricSearch else 0)
-            }
-            model.sheet = null
-        }
-    }
-}
 
 @Composable
 private fun Covers(track: Track) {
@@ -238,8 +227,10 @@ private fun Devices() {
                 Label("${s.preset(p.presetId).name}${if (p.eq != null) ", edited" else ""}  ·  ${p.hint}", Type.small, Ink.faint)
             }
             Label("${p.latencyMs} ms", Type.mono, Ink.soft)
+            if (p.id.startsWith("own-")) IconAction(R.drawable.ic_trash_2, "Delete ${p.name}", Ink.faint, 18.dp) { model.deleteProfile(p.id) }
         }
     }
+    Action(R.drawable.ic_headphones, "Set up your own earphones", "Pick the model, or tune them by ear") { model.sheet = Sheet.Earphones }
     LineSlider("Lyric delay", "Matches Bluetooth lag", s.profile.latencyMs.toFloat(), range = 0f..500f, text = { "${it.toInt()} ms" }, step = 10f) { v -> model.app.settings.update { it.withProfile { p -> p.copy(latencyMs = v.toInt()) } } }
     SwitchRow("Switch by itself", "Follow the headphones you connect.", s.followOutput) { on -> model.app.settings.update { it.copy(followOutput = on) }; if (on) model.app.useProfile(model.app.output.current.profileId) }
 }

@@ -40,8 +40,8 @@ fun normalise(s: String): String = fold(s.replace(Regex("""\b(feat|ft|featuring)
 
 /** Lower case, no accents or punctuation, one space between words. */
 fun fold(s: String): String =
-    Normalizer.normalize(s, Normalizer.Form.NFKD).replace(Regex("\\p{M}"), "").lowercase()
-        .replace("&", " and ").replace(Regex("['’]"), "").replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+    Normalizer.normalize(s, Normalizer.Form.NFKD).replace(Regex("\\p{InCombiningDiacriticalMarks}"), "").lowercase()
+        .replace("&", " and ").replace(Regex("['’]"), "").replace(Regex("[^\\p{L}\\p{N}\\p{M}]+"), " ").trim()
 
 /** Word overlap, 0 to 1. */
 fun similarity(a: String, b: String): Double {

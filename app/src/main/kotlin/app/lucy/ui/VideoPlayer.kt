@@ -39,19 +39,24 @@ class VideoPlayer(private val app: Application, private val onChange: (VideoStat
     /** Goes up when Android kills the web page, so the screen asks for a new view. */
     val generation = MutableStateFlow(0)
     private var ready = false
+    /** YouTube's script did not load, so this page will never get ready. */
+    private var broken = false
     private var clockAt = 0L
     private var clock = 0.0
 
     private fun set(s: VideoState) { state.value = s; onChange(s) }
 
-    fun finding() { evaluate("lucyStop()"); clock = 0.0; set(VideoState(VideoStatus.FINDING)) }
+    fun finding() {
+        if (broken) { broken = false; web?.let(::page) }
+        evaluate("lucyStop()"); clock = 0.0; set(VideoState(VideoStatus.FINDING))
+    }
     fun failed(message: String) = set(state.value.copy(status = VideoStatus.FAILED, error = message))
 
     fun load(candidates: List<VideoCandidate>, index: Int = 0) {
         if (candidates.isEmpty()) return failed("No video found for this song")
         clock = 0.0
         set(VideoState(VideoStatus.BUFFERING, candidates, index, candidates[index].duration.toDouble()))
-        if (ready) open()
+        if (ready) open() else if (broken) failed("YouTube could not be reached")
     }
 
     fun choose(index: Int) = load(state.value.candidates, index)
@@ -98,17 +103,19 @@ class VideoPlayer(private val app: Application, private val onChange: (VideoStat
             }
         }
         // YouTube requires a Referer that names the app (error 153 without one); the base address provides it.
-        w.loadDataWithBaseURL(ORIGIN, PAGE, "text/html", "utf-8", null)
+        page(w)
         web = w
         return w
     }
+
+    private fun page(w: WebView) = w.loadDataWithBaseURL(ORIGIN, PAGE, "text/html", "utf-8", null)
 
     fun release() { web?.destroy(); web = null; ready = false }
 
     /** Reports only. The page cannot make Lucy do anything through this. */
     inner class Bridge {
         @JavascriptInterface fun ready() = post { ready = true; if (state.value.status == VideoStatus.BUFFERING) open() }
-        @JavascriptInterface fun offline() = post { failed("YouTube could not be reached") }
+        @JavascriptInterface fun offline() = post { broken = true; failed("YouTube could not be reached") }
 
         @JavascriptInterface fun time(t: Double, d: Double) = post {
             if (!t.isFinite()) return@post
