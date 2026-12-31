@@ -16,7 +16,7 @@ A free music player for Android. No ads, no tracking, and no account needed. Con
 
 ## Install
 
-Download `lucy.apk` from the newest release on the phone, open it, and allow installs from the browser when Android asks. Android 8 or newer.
+On the phone, download [lucy.apk](https://github.com/codeaposthropic/lucy/releases/latest/download/lucy.apk), open it, and allow installs from the browser when Android asks. Android 8 or newer. What changed is on the [Releases page](https://github.com/codeaposthropic/lucy/releases).
 
 ## Build
 
@@ -35,7 +35,7 @@ keyAlias=lucy
 keyPassword=...
 ```
 
-On GitHub, the same key can be supplied through the repository secrets `LUCY_KEYSTORE_BASE64` and `LUCY_KEYSTORE_PASSWORD`. Without them each build gets a throwaway key, and Android will ask you to uninstall the old build first.
+On GitHub, the same key can be supplied through the repository secrets `LUCY_KEYSTORE_BASE64` and `LUCY_KEYSTORE_PASSWORD`. With them, every change to `main` is published as a release. Without them each build gets a throwaway key, which can't update an installed Lucy, so it is only kept as a workflow artifact and not released.
 
 ## Test
 
