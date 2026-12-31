@@ -177,6 +177,11 @@ class TextTest {
         assertEquals("film", pickByName(listOf(film), swapped.copy(artist = "Unknown artist", title = "Mere Mehboob Mere Sanam 4K HDR Video Udit Narayan Alka Yagnik", fileName = null))?.videoId)
         assertNull(pickByName(listOf(cover), swapped))
         assertTrue(coverQueries(swapped).none { "4K" in it }, coverQueries(swapped).toString())
+        // Only the film and its actors are named.
+        val dilSe = VideoCandidate("dilse", "Chaiyya Chaiyya", "Sukhwinder Singh & Sapna Awasthi", 407, "art", "Dil Se (Original Motion Picture Soundtrack)")
+        val chaiyya = rip("Unknown artist", "Chaiyya Chaiyya Dil Se.. Shah Rukh Khan Malaika Arora Khan", "Chaiyya Chaiyya Dil Se.. Shah Rukh Khan Malaika Arora Khan", 381.0)
+        assertEquals("dilse", pickByName(listOf(dilSe), chaiyya)?.videoId); assertNull(pickByName(listOf(dilSe.copy(album = "Best of")), chaiyya))
+        assertEquals("Sukhwinder Singh & Sapna Awasthi", rightNames(chaiyya, dilSe)?.artist)
         // Long searches are answered unreliably.
         assertTrue("Harrdy Sandhu Bijlee Bijlee" in coverQueries(rip("Harrdy Sandhu", "Bijlee Bijlee ft Palak Tiwari Jaani B Praak", "Harrdy Sandhu - Bijlee Bijlee ft Palak Tiwari Jaani B Praak", 170.0)))
         // Another song by the same singer whose title is only part of the name.
@@ -199,7 +204,14 @@ class TextTest {
         assertEquals(SongName("Sachet-Parampara", "Bekhayali"), rightNames(file("Bekhayali Full Song Kabir Singh Sachet Parampara", "Unknown artist", 371.0), song("Bekhayali (Arijit Singh Version) [From \"Kabir Singh\"]", "Arijit Singh & Sachet-Parampara")))
         // Fine as they are.
         assertNull(rightNames(file("Back In Black", "AC DC", 255.0), song("Back In Black", "AC/DC")))
-        assertNull(rightNames(file("Kaise Hua (Live)", "T Series", 230.0), song("Kaise Hua", "Vishal Mishra")))
+        assertEquals(SongName("Vishal Mishra", "Kaise Hua (Live)"), rightNames(file("Kaise Hua (Live)", "T Series", 230.0), song("Kaise Hua", "Vishal Mishra")))
+        assertEquals("Tujhe Sochta Hoon", rightNames(file("Music Video Jannat 2", "KK Tujhe Sochta Hoon", 303.0), song("Tujhe Sochta Hoon", "Pritam, KK"))?.title)
+        // Not on YouTube Music, but its singer is.
+        val others = listOf(song("Timi Nai Hau", "Nabin K. Bhattarai"), song("Something", "Nepali"))
+        assertEquals(SongName("Nabin K. Bhattarai", "Timi Hau Lakhau Ko Dhadkan"), namesFromFile(file("Timi Hau Lakhau Ko Dhadkan Nabin K Bhattarai Superhit Nepali", "Unknown artist", 210.0), others))
+        assertEquals(SongName("Nabin K. Bhattarai", "Ali Ali"), namesFromFile(file("Nabin K Bhattarai Ali Ali (Official Music Video)", "Unknown artist", 210.0), others))
+        assertEquals(SongName("Nabin K. Bhattarai", "Ali Ali"), namesFromFile(file("Nabin K Bhattarai (Official Video)", "Ali Ali", 210.0), others))
+        assertNull(namesFromFile(file("Ali Ali", "Nabin K Bhattarai", 210.0), others)); assertNull(namesFromFile(file("basantaa", "Unknown artist", 210.0), others))
         assertNull(rightNames(file("Banjaara Mai Tera", "Banjaare", 178.0), mai))
         assertNull(rightNames(file("Baby", "Baby", 178.0), song("Baby", "Baby")))
     }
