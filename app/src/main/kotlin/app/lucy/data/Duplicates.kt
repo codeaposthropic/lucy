@@ -24,6 +24,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -35,7 +36,9 @@ fun LibraryData.without(d: Duplicate, now: Long): LibraryData {
     val drop = tracks.firstOrNull { it.id == d.drop.id } ?: return this
     if (keep.id == drop.id) return this
     val better = drop.coverFile != null && (keep.coverFile == null && keep.coverUrl == null || drop.coverSearch >= PICKED && keep.coverSearch < PICKED)
+    val names = if (drop.namesByHand && !keep.namesByHand) drop else keep
     val merged = keep.copy(
+        title = names.title, artist = names.artist, namesByHand = names.namesByHand,
         liked = keep.liked || drop.liked,
         addedAt = minOf(keep.addedAt, drop.addedAt),
         coverFile = if (better) drop.coverFile else keep.coverFile,
@@ -61,7 +64,7 @@ fun LibraryData.withBack(id: String): LibraryData {
             if (p.id !in r.playlistIds || id in p.trackIds) p
             else p.copy(trackIds = p.trackIds.toMutableList().apply { add(if (r.keptId in this) indexOf(r.keptId) + 1 else size, id) })
         },
-        removed = removed - r, apart = apart + id,
+        removed = removed - r, apart = apart + id, forgotten = forgotten - id,
     )
 }
 
@@ -91,7 +94,7 @@ class DuplicateFinder(
             if (!s.autoDuplicates || import?.running == true) null
             // Until the search has dealt with a song its names may still change. Without the search they are what they are.
             else findDuplicates(data.tracks, data.apart, data.different + skipped) { !it.wantsLook || !s.autoCovers }.firstOrNull()
-        }.debounce(800)
+        }.distinctUntilChanged { a, b -> a?.keep?.id == b?.keep?.id && a?.drop?.id == b?.drop?.id }.debounce(800)
         scope.launch(Dispatchers.Default) {
             while (true) {
                 val pair = turns.first { busy.value = it != null; it != null }!!

@@ -93,6 +93,11 @@ class MainActivity : ComponentActivity() {
         model.tab = Tab.SYNC
     }
 
+    override fun onStart() {
+        super.onStart()
+        model.app.newSongs.look()
+    }
+
     override fun onStop() {
         // YouTube only allows its player to run while it can be seen.
         if (model.now.value.video) model.video.pause()
