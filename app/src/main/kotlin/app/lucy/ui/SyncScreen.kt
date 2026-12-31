@@ -116,6 +116,7 @@ fun SyncScreen(padding: PaddingValues) {
         items(data.links, key = { it.videoId }) { LinkRow(it, data.tracks) }
         item { CoverSettings() }
         item { LyricSettings() }
+        item { DuplicateSettings() }
         item { TransferDemo(data.links) }
         item { KeyField() }
         item { Version() }

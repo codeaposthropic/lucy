@@ -54,7 +54,7 @@ val Track.lacksCover get() = kind == TrackKind.LOCAL && coverFile == null && cov
 /** Raise this when the search gets better, and every song without proper album art is looked up once more. */
 private const val SEARCH = 4
 /** Added to the generation of a cover chosen by hand. It is never replaced, but the names are still checked. */
-private const val PICKED = 1000
+internal const val PICKED = 1000
 private const val VIDEO = "yt-"
 private const val MUSIC = "ytm-"
 

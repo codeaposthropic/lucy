@@ -426,4 +426,5 @@ sealed interface Sheet {
     data object Sleep : Sheet
     data object LockScreen : Sheet
     data object AddMusic : Sheet
+    data object Removed : Sheet
 }

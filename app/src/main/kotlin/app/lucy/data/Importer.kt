@@ -79,7 +79,11 @@ class Importer(private val context: Context, private val library: Library, priva
                 progress.value = p
                 val id = localTrackId(item.name, item.size)
                 val known = library.find(id)
-                if (known != null) {
+                if (known != null && known.id != id) {
+                    // A duplicate Lucy took out before. The copy she kept stands in for it.
+                    ids += known.id
+                    p = p.copy(duplicates = p.duplicates + 1)
+                } else if (known != null) {
                     // Same file from a new place, for example after it was moved: point to it again.
                     if (known.uri != item.uri.toString() && !readable(known.uri)) library.change(id) { it.copy(uri = item.uri.toString()) }
                     ids += id
