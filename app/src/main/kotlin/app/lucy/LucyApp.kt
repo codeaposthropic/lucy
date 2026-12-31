@@ -9,10 +9,13 @@ import app.lucy.data.Catalog
 import app.lucy.data.CoverFinder
 import app.lucy.data.Downloads
 import app.lucy.data.ForYouRepo
+import app.lucy.data.Http
 import app.lucy.data.Importer
 import app.lucy.data.JsonStore
 import app.lucy.data.Library
+import app.lucy.data.LyricsFinder
 import app.lucy.data.LyricsRepo
+import app.lucy.data.LyricsSearch
 import app.lucy.data.QueueState
 import app.lucy.data.Settings
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +39,7 @@ class LucyApp : Application() {
     lateinit var downloads: Downloads private set
     lateinit var forYou: ForYouRepo private set
     lateinit var covers: CoverFinder private set
+    lateinit var lyricsFinder: LyricsFinder private set
     lateinit var output: OutputWatcher private set
 
     /** Short notes for the user, shown at the bottom of the screen. */
@@ -47,14 +51,15 @@ class LucyApp : Application() {
         library = Library(this, scope)
         settings = JsonStore(File(filesDir, "settings.json"), Settings.serializer(), Settings(), scope)
         queue = JsonStore(File(filesDir, "queue.json"), QueueState.serializer(), QueueState(), scope)
-        lyrics = LyricsRepo(library.lyrics)
         catalog = Catalog { settings.value.youtubeKey }
+        lyrics = LyricsRepo(library.lyrics, LyricsSearch({ catalog.songs(it, null) }) { url, json -> Http.text(url, if (json != null) mapOf("User-Agent" to Http.DESKTOP) else emptyMap(), json = json) })
         bus = AudioBus(library::find)
         importer = Importer(this, library, lyrics, scope)
         analyzer = Analyzer(this, library, scope)
         downloads = Downloads(library, lyrics, scope, ::message)
         forYou = ForYouRepo(this, scope, ::message)
         covers = CoverFinder(this, library, catalog, settings, importer, scope)
+        lyricsFinder = LyricsFinder(library, lyrics, settings, covers, importer, scope)
         bus.apply(settings.value)
         scope.launch { settings.state.collect(bus::apply) }
         output = OutputWatcher(this) { if (settings.value.followOutput) useProfile(it.profileId) }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -201,6 +202,11 @@ fun Empty(title: String, body: String, @DrawableRes icon: Int, modifier: Modifie
 @Composable
 fun Modifier.quietClick(label: String, onClick: () -> Unit) =
     clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = label, role = Role.Button, onClick = onClick)
+
+/** The same, with something else on a long press. */
+@Composable
+fun Modifier.quietClick(label: String, holdLabel: String, onHold: () -> Unit, onClick: () -> Unit) =
+    combinedClickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = label, role = Role.Button, onLongClickLabel = holdLabel, onLongClick = onHold, onClick = onClick)
 
 @Composable
 fun Modifier.softClick(onClick: () -> Unit) = clickable(remember { MutableInteractionSource() }, ripple(bounded = false, radius = 28.dp), role = Role.Button, onClick = onClick)

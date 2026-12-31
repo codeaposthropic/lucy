@@ -37,6 +37,7 @@ import java.io.IOException
 import java.util.UUID
 import kotlin.math.min
 
+enum class Net { NONE, METERED, FREE }
 enum class CoverPhase { IDLE, LOOKING, NEEDS_WIFI, OFFLINE, TROUBLE, PAUSED, OFF }
 
 data class CoverStatus(
@@ -77,7 +78,6 @@ class CoverFinder(
     private val context: Context, private val library: Library, private val catalog: Catalog,
     private val settings: JsonStore<Settings>, importer: Importer, private val scope: CoroutineScope,
 ) {
-    private enum class Net { NONE, METERED, FREE }
     private data class Session(val paused: Boolean = false, val failures: Int = 0, val skipped: Set<String> = emptySet(), val videoFailures: Int = 0, val later: Set<String> = emptySet())
     private class Answer(val cover: String?, val names: SongName?)
     /** YouTube's ordinary search refused. YouTube Music may still be answering. */
@@ -85,7 +85,8 @@ class CoverFinder(
     /** YouTube Music does not have it. The slow search through ordinary videos waits until every song had its first turn. */
     private class NeedsVideo : IOException()
 
-    private val net = MutableStateFlow(Net.NONE)
+    private val connection = MutableStateFlow(Net.NONE)
+    val net: StateFlow<Net> = connection
     private val session = MutableStateFlow(Session())
     private val flow = MutableStateFlow(CoverStatus())
     val status: StateFlow<CoverStatus> = flow
@@ -93,9 +94,9 @@ class CoverFinder(
     init {
         context.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = session.update { it.copy(failures = 0, skipped = emptySet(), videoFailures = 0) }
-            override fun onLost(network: Network) { net.value = Net.NONE }
+            override fun onLost(network: Network) { connection.value = Net.NONE }
             override fun onCapabilitiesChanged(network: Network, c: NetworkCapabilities) {
-                net.value = if (c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) Net.FREE else Net.METERED
+                connection.value = if (c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) Net.FREE else Net.METERED
             }
         })
         val turns = combine(library.store.state, settings.state, net, session, importer.progress) { data, s, net, session, import ->
