@@ -36,20 +36,20 @@ sealed interface ForYouState {
  */
 class ForYouRepo(private val context: Context, private val scope: CoroutineScope, private val message: (String) -> Unit) {
     private val prefs = context.getSharedPreferences("google", Context.MODE_PRIVATE)
+    val youtube = MutableStateFlow(prefs.getBoolean("connected", false))
     private val google = GoogleAccess(context)
     private val loader = ForYouLoader { url, token -> Http.text(url, if (token == null) emptyMap() else mapOf("Authorization" to "Bearer $token")) }
     private var connected: Boolean
-        get() = prefs.getBoolean("connected", false)
-        set(value) { prefs.edit().putBoolean("connected", value).apply() }
+        get() = youtube.value
+        set(value) { youtube.value = value; prefs.edit().putBoolean("connected", value).apply() }
     val spotify = JsonStore(File(context.filesDir, "spotify.json"), SpotifyTaste.serializer(), SpotifyTaste(), scope)
-    val youtube get() = connected
     val state = MutableStateFlow(if (connected || !spotify.value.isEmpty) ForYouState.Loading else ForYouState.SignedOut)
     /** Set when Google wants to show its account and permission screen. The interface opens it and clears this. */
     val screen = MutableStateFlow<PendingIntent?>(null)
     private var job: Job? = null
     private var loadedAt = 0L
 
-    /** Called whenever Discover opens. */
+    /** Called whenever Discover or Sync opens. */
     fun refreshIfOld() {
         if ((connected || !spotify.value.isEmpty) && job?.isActive != true && (loadedAt == 0L || System.currentTimeMillis() - loadedAt > MAX_AGE)) start(ask = false)
     }
@@ -82,7 +82,7 @@ class ForYouRepo(private val context: Context, private val scope: CoroutineScope
         val taste = try { withContext(Dispatchers.IO) { readSpotify(uri) } } catch (e: IOException) { null } catch (e: SerializationException) { null } catch (e: SecurityException) { null }
         if (taste == null) return@launch message("That isn't Spotify's account data. Pick the ZIP from Spotify, or YourLibrary.json.")
         if (taste.isEmpty) return@launch message("There are no likes or dislikes in that file")
-        spotify.update { taste }
+        spotify.update { taste.copy(addedAt = System.currentTimeMillis()) }
         message("${taste.liked.size} likes and ${taste.bannedTracks.size + taste.bannedArtists.size} dislikes added from Spotify")
         refresh()
     }
@@ -155,7 +155,7 @@ class ForYouRepo(private val context: Context, private val scope: CoroutineScope
         val failed = when {
             e is ApiException && e.statusCode == CommonStatusCodes.CANCELED -> ForYouState.Failed("Sign-in was closed", "Nothing was changed.", signIn = true)
             e is ApiException && e.statusCode == CommonStatusCodes.NETWORK_ERROR -> OFFLINE
-            e is ApiException -> ForYouState.Failed("Google did not accept the sign-in", "This copy of Lucy has to be registered with your Google account once. The steps are in Lucy's Google sign-in guide. (Code ${e.statusCode})", signIn = true)
+            e is ApiException -> ForYouState.Failed("Google did not accept the sign-in", "This copy of Lucy has to be registered with your Google account once. The steps are under Connections in the Sync tab. (Code ${e.statusCode})", signIn = true)
             e is HttpException && e.status == 403 -> ForYouState.Failed("YouTube refused the request", "Check that YouTube Data API v3 is turned on in your Google Cloud project. If it is, today's limit is used up and resets overnight.")
             e is HttpException -> ForYouState.Failed("YouTube did not answer", "Try again in a moment. (Code ${e.status})")
             e is IOException -> OFFLINE

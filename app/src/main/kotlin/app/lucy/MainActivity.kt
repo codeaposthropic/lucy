@@ -53,6 +53,7 @@ import app.lucy.ui.DiscoverScreen
 import app.lucy.ui.EqScreen
 import app.lucy.ui.FloatingVideo
 import app.lucy.ui.Glyph
+import app.lucy.ui.GoogleSignInHost
 import app.lucy.ui.HomeScreen
 import app.lucy.ui.Ink
 import app.lucy.ui.Label
@@ -108,6 +109,7 @@ fun LucyRoot(model: LucyModel) {
         if (now.video && now.playing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
     CompositionLocalProvider(LocalModel provides model) {
+        GoogleSignInHost()
         LucyTheme(rgb) {
             BoxWithConstraints(Modifier.fillMaxSize().background(Ink.base)) { if (maxWidth >= 840.dp) Wide(model) else Phone(model) }
         }
