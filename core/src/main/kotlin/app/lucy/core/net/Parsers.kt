@@ -17,13 +17,13 @@ import kotlin.math.abs
 
 /** Turns service responses into models. No network here, so every shape can be tested from fixtures. */
 
-private val JSON = Json { ignoreUnknownKeys = true; isLenient = true }
+internal val JSON = Json { ignoreUnknownKeys = true; isLenient = true }
 
-private fun JsonElement?.obj() = this as? JsonObject
-private fun JsonElement?.arr() = this as? JsonArray
-private fun JsonElement?.str() = (this as? JsonPrimitive)?.contentOrNull
-private fun JsonElement?.num() = (this as? JsonPrimitive)?.doubleOrNull
-private fun JsonElement?.at(vararg path: String): JsonElement? = path.fold(this) { e, k -> e.obj()?.get(k) }
+internal fun JsonElement?.obj() = this as? JsonObject
+internal fun JsonElement?.arr() = this as? JsonArray
+internal fun JsonElement?.str() = (this as? JsonPrimitive)?.contentOrNull
+internal fun JsonElement?.num() = (this as? JsonPrimitive)?.doubleOrNull
+internal fun JsonElement?.at(vararg path: String): JsonElement? = path.fold(this) { e, k -> e.obj()?.get(k) }
 
 object ITunes {
     fun parse(body: String): List<Track> = JSON.parseToJsonElement(body).at("results").arr().orEmpty().mapNotNull { item ->

@@ -27,7 +27,9 @@ import app.lucy.core.Lyrics
 import app.lucy.core.SongName
 import app.lucy.core.Track
 import app.lucy.core.TrackKind
+import app.lucy.core.VideoCandidate
 import app.lucy.core.isFull
+import app.lucy.core.parseVideoId
 import app.lucy.core.shuffleAround
 import app.lucy.data.Settings
 import kotlinx.coroutines.Dispatchers
@@ -307,7 +309,10 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
         videoJob?.cancel()
         videoJob = viewModelScope.launch {
             try {
-                video.load(app.catalog.videos(SongName(track.artist, track.title), track.duration))
+                // A song that came from YouTube plays that very video; other uploads only stand in if it may not be embedded.
+                val known = track.pageUrl?.let(::parseVideoId)?.let { VideoCandidate(it, track.title, track.artist, track.duration.toInt()) }
+                val others = try { app.catalog.videos(SongName(track.artist, track.title), track.duration) } catch (e: java.io.IOException) { if (known == null) throw e else emptyList() }
+                video.load(listOfNotNull(known) + others.filter { it.videoId != known?.videoId })
             } catch (e: java.io.IOException) {
                 video.failed(if (e is java.net.UnknownHostException || e is java.net.ConnectException) "You're offline. YouTube needs a connection." else e.message ?: "YouTube did not answer")
             }
