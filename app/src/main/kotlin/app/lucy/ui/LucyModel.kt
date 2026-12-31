@@ -422,6 +422,7 @@ sealed interface Sheet {
     data class TrackMenu(val track: Track, val playlistId: String? = null) : Sheet
     data class AddTo(val tracks: List<Track>) : Sheet
     data class Covers(val track: Track) : Sheet
+    data class Names(val track: Track) : Sheet
     data object Devices : Sheet
     data object Sleep : Sheet
     data object LockScreen : Sheet
