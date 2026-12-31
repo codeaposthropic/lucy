@@ -69,7 +69,7 @@ private fun isSameSong(c: VideoCandidate, want: SongName, duration: Double): Boo
 private val NOISE = Regex(
     """\b(([48]k|u?hd|hdr|hq|\d+p|\d+ ?fps|[48]k\d+fps|dolby|atmos|\d+ ?kbps|(with )?lyrics?|lyrical|full|official|music|video|audio|songs?|mv|superhit|\d0'?s|bollywood|evergreen|jukebox|remaster(ed)?|visuali[sz]er)\b[\s/]*)+""", I,
 )
-private val PIECES = Regex("""\s+[-–—~]+\s+|\s{2,}|[|｜│_•:,;/&()\[\]{}"“”]+""")
+private val PIECES = Regex("""\s+[-–—~]+\s+|\s+(?:ft|feat|featuring)\b\.?\s*|\s{2,}|[|｜│_•:,;/&()\[\]{}"“”]+""", I)
 
 /** The parts of everything the file says about itself. Words that only describe the video separate them too, because "|" often gets lost. */
 private fun pieces(track: Track): List<String> {
@@ -156,16 +156,24 @@ fun cutsOf(song: VideoCandidate, found: Collection<VideoCandidate>, duration: Do
 }
 
 /**
- * The names a file should have had, when [song] shows that its own are the wrong way round or that the
- * singer is hidden in the title. Null when the names are fine, or when the file never mentions the singer.
+ * The names a file should have had, now that [song] is surely the same one. The artist changes when the file's
+ * is not among the song's artists, and the title when it is wrong or only has "(Official Video)" and the like around it.
+ * Null when the names are fine.
  */
 fun rightNames(track: Track, song: VideoCandidate): SongName? {
-    val title = normalise(song.title.replace(BRACKETED, " "))
+    val title = normalise(song.title.replace(BRACKETED, " ")).ifEmpty { normalise(song.title) }
     val credits = song.channel.split(ARTIST_BREAK).map(::normalise).filter { it.isNotEmpty() }
-    if (title.isEmpty() || title in credits) return null
-    fun has(field: String, words: String) = " $words " in " ${fold(field)} "
-    val singerInTitle = credits.any { has(track.title, it) }
-    val swapped = normalise(cleanTitle(track.artist)) == title && singerInTitle
-    val hidden = fold(track.artist) in NOBODY && singerInTitle && has(track.title, title)
-    return if (swapped || hidden) SongName(song.channel, song.title) else null
+    // "Song (Live)" is not to lose the part that sets it apart.
+    if (title.isEmpty() || credits.isEmpty() || title in credits || hasSurprise(track.title, song.title)) return null
+    val field = " ${fold(track.artist)} "
+    // Files often name one of several artists, or a group in a slightly longer form. That is right enough.
+    val artist = if (credits.any { " $it " in field || field.isNotBlank() && it.contains(field.trim()) && fold(track.artist) !in NOBODY }) track.artist else {
+        // Another version of the song has other singers. The ones the file mentions are surely right.
+        val text = " ${fold("${track.artist} ${track.title} ${track.fileName.orEmpty()}")} "
+        val named = song.channel.split(ARTIST_BREAK).filter { it.isNotBlank() && " ${normalise(it)} " in text }
+        if (named.isEmpty() || named.size == credits.size) song.channel else named.joinToString(", ") { it.trim() }
+    }
+    val plain = song.title.replace(BRACKETED, " ").replace(Regex("\\s+"), " ").trim().ifEmpty { song.title }.let { if (hasSurprise(song.title, it)) song.title else it }
+    val name = if (artist != track.artist || normalise(cleanTitle(track.title)) == title) plain else track.title
+    return SongName(artist, name).takeIf { it.artist != track.artist || it.title != track.title }
 }

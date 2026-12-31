@@ -52,16 +52,16 @@ data class CoverStatus(
 val Track.lacksCover get() = kind == TrackKind.LOCAL && coverFile == null && coverUrl == null
 
 /** Raise this when the search gets better, and every song without proper album art is looked up once more. */
-private const val SEARCH = 3
-/** Stands above every generation: a cover chosen by hand is never searched for again. */
+private const val SEARCH = 4
+/** Added to the generation of a cover chosen by hand. It is never replaced, but the names are still checked. */
 private const val PICKED = 1000
 private const val VIDEO = "yt-"
 private const val MUSIC = "ytm-"
 
 val Track.coverSearched get() = coverSearch >= SEARCH
-private val Track.wantsLook get() = kind == TrackKind.LOCAL && !coverSearched
+internal val Track.wantsLook get() = kind == TrackKind.LOCAL && coverSearch % PICKED < SEARCH
 /** Version 1.4 already dealt with some covers. What it found, or what was picked by hand then, stays. Only the names are checked. */
-private val Track.coverIsOpen get() = coverSearch < 2 || lacksCover || coverUrl == null && ownCover == null && coverFile?.startsWith("yt") == false
+private val Track.coverIsOpen get() = coverSearch < PICKED && (coverSearch < 2 || lacksCover || coverUrl == null && ownCover == null && coverFile?.startsWith("yt") == false)
 
 /** Puts a found cover on a song and remembers the one its file came with. */
 fun Track.withCover(file: String?, url: String? = null): Track {
@@ -93,7 +93,7 @@ class CoverFinder(
 
     init {
         context.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = session.update { it.copy(failures = 0, skipped = emptySet(), videoFailures = 0) }
+            override fun onAvailable(network: Network) = retry()
             override fun onLost(network: Network) { connection.value = Net.NONE }
             override fun onCapabilitiesChanged(network: Network, c: NetworkCapabilities) {
                 connection.value = if (c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) Net.FREE else Net.METERED
@@ -122,8 +122,8 @@ class CoverFinder(
                     session.update { it.copy(failures = 0) }
                     library.change(track.id) {
                         if (!it.wantsLook) return@change it
-                        val named = answer.names?.let { n -> it.copy(title = n.title, artist = n.artist) } ?: it
-                        (if (file != null) named.withCover(file) else named).copy(coverSearch = SEARCH)
+                        val named = answer.names?.let { n -> it.copy(title = n.title, artist = n.artist, lyricSearch = if (it.hasLyrics) it.lyricSearch else 0) } ?: it
+                        (if (file != null) named.withCover(file) else named).copy(coverSearch = it.coverSearch / PICKED * PICKED + SEARCH)
                     }
                     // A song that keeps the cover it had is neither news nor a miss.
                     flow.update { if (file != null) it.copy(found = it.found + 1) else if (track.lacksCover) it.copy(missed = it.missed + 1) else it }
@@ -148,17 +148,17 @@ class CoverFinder(
                 if (phase != CoverPhase.TROUBLE) return@collectLatest
                 delay(wait)
                 wait = min(wait * 2, 8 * RETRY_MS)
-                session.update { it.copy(failures = 0, skipped = emptySet(), videoFailures = 0) }
+                retry()
             }
         }
     }
 
-    /** Songs that look wrong in the library come first: no cover, no artist, or one title under several artists, which is often the singer's name. */
+    /** What looks most wrong in the library comes first: one title under several artists, which is often the singer's name, then no artist, then no cover. */
     private fun inOrder(tracks: List<Track>, session: Session): List<Track> {
         val todo = tracks.filter { it.wantsLook && it.id !in session.skipped }
         if (todo.size < 2) return todo
         val shared = tracks.filter { it.kind == TrackKind.LOCAL }.groupBy { fold(cleanTitle(it.title)) }.filterValues { same -> same.distinctBy { fold(it.artist) }.size > 1 }.values.flatten().mapTo(HashSet()) { it.id }
-        return todo.sortedBy { if (it.id in session.later) 2 else if (it.lacksCover || it.id in shared || fold(it.artist) == "unknown artist") 0 else 1 }
+        return todo.sortedBy { if (it.id in session.later) 4 else if (it.id in shared) 0 else if (fold(it.artist) == "unknown artist") 1 else if (it.lacksCover) 2 else 3 }
     }
 
     private fun show(phase: CoverPhase, todo: List<Track>) = flow.update { s ->
@@ -168,6 +168,8 @@ class CoverFinder(
         s.copy(phase = phase, current = todo.firstOrNull()?.title.orEmpty(), left = todo.size, hidden = s.hidden && !fresh, found = if (start) 0 else s.found, missed = if (start) 0 else s.missed)
     }
 
+    /** Another chance for the songs that failed. A search the user stopped stays stopped. */
+    fun retry() = session.update { it.copy(failures = 0, skipped = emptySet(), videoFailures = 0) }
     fun pause() = session.update { it.copy(paused = true) }
     fun resume() { session.value = Session() }
     fun dismiss() = flow.update { it.copy(hidden = true) }
@@ -259,7 +261,7 @@ class CoverFinder(
     companion object {
         private const val MAX_FAILURES = 3
         /** A breather between songs, so a big library does not look like an attack. */
-        private const val PAUSE_MS = 1_500L
+        private const val PAUSE_MS = 600L
         private const val RETRY_MS = 5 * 60_000L
         private const val PLACEHOLDER = 120
         private val SIZES = listOf("maxresdefault", "sddefault", "hqdefault", "mqdefault")

@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lucy.R
+import app.lucy.core.cleanTitle
 import app.lucy.core.SongName
 import app.lucy.core.Track
 import app.lucy.core.TrackKind
@@ -121,6 +122,10 @@ private fun TrackMenu(sheet: Sheet.TrackMenu) {
     if (t.kind != TrackKind.DEMO) {
         Action(R.drawable.ic_monitor_play, "Full song on YouTube", "In Lucy, with synced lyrics. Pauses when the screen is off.") { close(); model.playVideo(t) }
         Action(R.drawable.ic_external_link, "Open in YouTube Music") { close(); model.openInYouTubeMusic(t) }
+        if (saved && t.kind == TrackKind.LOCAL && t.artist != "Unknown artist") Action(R.drawable.ic_arrow_up_down, "Swap song and artist", "When Lucy has them the wrong way round") {
+            model.library.change(t.id) { it.copy(title = it.artist, artist = cleanTitle(it.title), lyricSearch = if (it.hasLyrics) it.lyricSearch else 0) }
+            close()
+        }
         if (saved) Action(R.drawable.ic_image, "Change cover") { close(Sheet.Covers(t)) }
         if (saved) Action(R.drawable.ic_trash_2, "Remove from library", if (t.kind == TrackKind.LOCAL) "The file stays on your phone" else null) { model.library.remove(t); close() }
     }

@@ -5,6 +5,7 @@ import app.lucy.audio.AudioBus
 import app.lucy.audio.OutputWatcher
 import app.lucy.core.LyricTiming
 import app.lucy.data.Analyzer
+import app.lucy.data.BackgroundWork
 import app.lucy.data.Catalog
 import app.lucy.data.CoverFinder
 import app.lucy.data.Downloads
@@ -40,6 +41,7 @@ class LucyApp : Application() {
     lateinit var forYou: ForYouRepo private set
     lateinit var covers: CoverFinder private set
     lateinit var lyricsFinder: LyricsFinder private set
+    lateinit var background: BackgroundWork private set
     lateinit var output: OutputWatcher private set
 
     /** Short notes for the user, shown at the bottom of the screen. */
@@ -60,6 +62,7 @@ class LucyApp : Application() {
         forYou = ForYouRepo(this, scope, ::message)
         covers = CoverFinder(this, library, catalog, settings, importer, scope)
         lyricsFinder = LyricsFinder(library, lyrics, settings, covers, importer, scope)
+        background = BackgroundWork(this, library, settings, covers, scope)
         bus.apply(settings.value)
         scope.launch { settings.state.collect(bus::apply) }
         output = OutputWatcher(this) { if (settings.value.followOutput) useProfile(it.profileId) }
