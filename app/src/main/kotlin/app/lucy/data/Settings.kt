@@ -39,6 +39,8 @@ data class Settings(
     val autoLyrics: Boolean = true,
     /** Take a song out when it is in the library twice. */
     val autoDuplicates: Boolean = true,
+    /** Lyric corrections made before 1.9 were made up for a clock that was wrong after a jump. They are dropped once. */
+    val exactClock: Boolean = false,
     /** Per track lyric nudge in milliseconds. */
     val nudges: Map<String, Int> = emptyMap(),
     /** Per clip: where in the song it starts, learned from tapping a line. */

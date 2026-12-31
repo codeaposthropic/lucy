@@ -71,7 +71,18 @@ class Tags {
 }
 
 /** Reads tags, artwork and stream facts by looking at the content, never at the file extension. */
+/** Where the frames of an MP3 are, and the microsecond each of them starts at. */
+class Mp3Index(private val positions: LongArray, private val times: LongArray, val durationUs: Long) {
+    private fun floor(a: LongArray, v: Long) = a.binarySearch(v).let { if (it >= 0) it else -it - 2 }.coerceAtLeast(0)
+    /** The last known frame at or before [timeUs]: its time and its position. */
+    fun before(timeUs: Long): Pair<Long, Long> = floor(times, timeUs).let { times[it] to positions[it] }
+    fun timeAt(position: Long): Long = times[floor(positions, position)]
+}
+
 object TagReader {
+    /** Null when this is not an MP3. */
+    fun indexMp3(src: ByteSource): Mp3Index? = Id3.index(src)
+
     /** Null when the bytes are not a known audio container. */
     fun read(src: ByteSource): Tags? {
         val head = src.read(0, 64)
@@ -278,6 +289,53 @@ internal object Id3 {
         while (i < b.size) { out.write(b[i].toInt()); if (b.u8(i) == 0xFF && i + 1 < b.size && b[i + 1] == 0.toByte()) i++; i++ }
         return out.toByteArray()
     }
+
+    /** Counts every frame. A point about twice a second is kept. */
+    fun index(src: ByteSource): Mp3Index? {
+        val head = src.read(0, 10)
+        var at = if (head.size == 10 && head.ascii(0, 3) == "ID3") 10L + (6..9).fold(0) { a, i -> a shl 7 or (head.u8(i) and 0x7F) } else 0L
+        var chunk = ByteArray(0)
+        var base = 0L
+        val positions = ArrayList<Long>()
+        val times = ArrayList<Long>()
+        var samples = 0L
+        var kept = Long.MIN_VALUE / 2
+        var end = 0L
+        var first = true
+        var lost = 0
+        while (true) {
+            if (at < base || at + 4 > base + chunk.size) { base = at; chunk = src.read(at, 1 shl 20); if (chunk.size < 4) break }
+            val i = (at - base).toInt()
+            val b1 = chunk.u8(i + 1); val b2 = chunk.u8(i + 2)
+            val version = b1 shr 3 and 3
+            val bits = (if (version == 3) V1 else V2).getOrNull((b2 shr 4) - 1)
+            if (chunk.u8(i) != 0xFF || b1 and 0xE6 != 0xE2 || version == 1 || b2 and 12 == 12 || bits == null) {
+                // Not a frame of layer 3. A little rubbish is skipped; a lot means that this is something else.
+                if (++lost > 8192) break
+                at++
+                continue
+            }
+            val rate = intArrayOf(44100, 48000, 32000)[b2 shr 2 and 3] shr (if (version == 3) 0 else if (version == 2) 1 else 2)
+            val perFrame = if (version == 3) 1152 else 576
+            if (first) {
+                first = false
+                // A first frame with a seek table holds no music and does not count.
+                val table = i + 4 + if (version == 3) (if (chunk.u8(i + 3) shr 6 == 3) 17 else 32) else if (chunk.u8(i + 3) shr 6 == 3) 9 else 17
+                if (chunk.ascii(table, 4) in setOf("Xing", "Info") || chunk.ascii(i + 36, 4) == "VBRI") {
+                    at += perFrame / 8 * bits * 1000 / rate + (b2 shr 1 and 1)
+                    continue
+                }
+            }
+            val time = samples * 1_000_000 / rate
+            samples += perFrame
+            end = samples * 1_000_000 / rate
+            if (positions.isEmpty() || time - kept >= 500_000) { positions += at; times += time; kept = time }
+            at += perFrame / 8 * bits * 1000 / rate + (b2 shr 1 and 1)
+        }
+        return if (positions.isEmpty()) null else Mp3Index(positions.toLongArray(), times.toLongArray(), end)
+    }
+    private val V1 = intArrayOf(32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+    private val V2 = intArrayOf(8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
 
     /** Sample rate and a duration (exact when a Xing header is there) from the first MPEG frame. */
     fun mpeg(src: ByteSource, start: Long, tags: Tags) {

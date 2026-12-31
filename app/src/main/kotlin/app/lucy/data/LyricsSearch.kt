@@ -11,6 +11,7 @@ import app.lucy.core.cutsOf
 import app.lucy.core.findSong
 import app.lucy.core.net.LrcLib
 import app.lucy.core.net.YouTubeMusic
+import java.io.File
 import java.io.IOException
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -20,9 +21,20 @@ import kotlin.math.roundToInt
  * messy or swapped names. LRCLIB is asked when that has no times, or only times for a recording of another length.
  *
  * @param songs YouTube Music's song search
+ * @param videos its video search, for files made from a music video
  * @param get fetches an address; a second argument is JSON to post to it
  */
-class LyricsSearch(private val songs: suspend (SongName) -> List<VideoCandidate>, private val get: suspend (String, String?) -> String) {
+class LyricsSearch(
+    private val songs: suspend (SongName) -> List<VideoCandidate>,
+    private val videos: suspend (SongName) -> List<VideoCandidate>,
+    private val get: suspend (String, String?) -> String,
+    /** Remembers the visitor between runs. */
+    private val visitorFile: File? = null,
+) {
+    @Volatile private var visitor: String? = visitorFile?.takeIf { it.exists() }?.readText()?.ifBlank { null }
+    private var hunts = 0
+    private var bare = 0
+
     /** @property complete false when a service did not answer, so a later try may do better */
     class Result(val lyrics: Lyrics?, val complete: Boolean)
 
@@ -45,9 +57,13 @@ class LyricsSearch(private val songs: suspend (SongName) -> List<VideoCandidate>
 
         val seen = LinkedHashMap<String, VideoCandidate>()
         val song = attempt { findSong(track) { name -> songs(name).onEach { seen.putIfAbsent(it.videoId, it) } } }
-        if (song != null) for (cut in cutsOf(song, seen.values, track.duration).take(3)) {
-            attempt { youTube(cut) }?.let(options::add)
-            if (fits()) break
+        if (song != null) {
+            fun cuts() = cutsOf(song, seen.values, track.duration)
+            if (track.duration > 0 && abs(cuts()[0].duration - track.duration) > CLOSE) attempt { videos(names(track, song)[0]) }?.forEach { seen.putIfAbsent(it.videoId, it) }
+            for (cut in cuts().take(4)) {
+                attempt { youTube(cut) }?.let(options::add)
+                if (fits()) break
+            }
         }
         if (!fits()) for (name in names(track, song)) {
             attempt { lrcLib(name, track) }?.let(options::add)
@@ -60,7 +76,28 @@ class LyricsSearch(private val songs: suspend (SongName) -> List<VideoCandidate>
 
     private suspend fun youTube(song: VideoCandidate): Lyrics? {
         val page = YouTubeMusic.parseLyricsPage(get(YouTubeMusic.NEXT, YouTubeMusic.songRequest(song.videoId))) ?: return null
-        return YouTubeMusic.parseLyrics(get(YouTubeMusic.BROWSE, YouTubeMusic.lyricsRequest(page)), song.duration.toDouble())
+        suspend fun ask(visitor: String?) = get(YouTubeMusic.BROWSE, YouTubeMusic.lyricsRequest(page, visitor))
+        fun read(body: String) = YouTubeMusic.parseLyrics(body, song.duration.toDouble())
+        val first = read(ask(visitor)) ?: return null
+        if (first.synced) { bare = 0; return first }
+        if (visitor != null) {
+            // Many in a row without times: this visitor may have lost them.
+            if (++bare >= 10) remember(null)
+            return first
+        }
+        // Only some visitors, about one in twelve, are given the times of music videos. Try a few, and stay the one that gets them.
+        if (hunts++ >= MAX_HUNTS) return first
+        repeat(TRIES) {
+            val body = ask(null)
+            read(body)?.takeIf { it.synced }?.let { found -> remember(YouTubeMusic.parseVisitor(body)); return found }
+        }
+        return first
+    }
+
+    private fun remember(name: String?) {
+        visitor = name
+        bare = 0
+        try { visitorFile?.writeText(name.orEmpty()) } catch (_: IOException) {}
     }
 
     private fun names(track: Track, song: VideoCandidate?): List<SongName> = listOfNotNull(
@@ -86,6 +123,8 @@ class LyricsSearch(private val songs: suspend (SongName) -> List<VideoCandidate>
     private companion object {
         const val LRCLIB = "https://lrclib.net/api"
         /** Seconds two recordings may differ and still be the same one. */
-        const val CLOSE = 3.0
+        const val CLOSE = 1.0
+        const val MAX_HUNTS = 3
+        const val TRIES = 24
     }
 }
