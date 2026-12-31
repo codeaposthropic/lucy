@@ -89,6 +89,26 @@ class TextTest {
         assertEquals("https://api.audius.co/v1/tracks/D7KyD/stream", t[0].streamUrl); assertTrue(t[0].isFull)
     }
 
+    @Test fun `internet archive gives only songs that may be kept`() {
+        fun item(licence: String, extra: String = "") = """{"metadata":{"identifier":"label-01","title":"Album","creator":["Band","Label"],"date":"2009-03-01","licenseurl":"$licence"$extra},"files":[
+          {"name":"02 Second #2.mp3","source":"original","format":"VBR MP3","length":"3:05","title":"Second","track":"2/2"},
+          {"name":"01_first.flac","source":"original","format":"Flac","length":"61.5","title":"First"},
+          {"name":"01_first_64kb.mp3","source":"derivative","original":"01_first.flac","format":"64Kbps MP3","length":"61.5"},
+          {"name":"01_first.mp3","source":"derivative","original":"01_first.flac","format":"VBR MP3","length":"61.5","title":"First","artist":"Guest","track":"1"},
+          {"name":"secret.mp3","format":"VBR MP3","length":"10","private":"true"},{"name":"broken.mp3","format":"VBR MP3"},{"name":"cover.jpg","format":"JPEG"}]}"""
+        val cc = "http://creativecommons.org/licenses/by-nc-nd/3.0/"
+        val t = Archive.parseItem(item(cc))
+        assertEquals(listOf("First", "Second"), t.map { it.title }); assertEquals(listOf("Guest", "Band"), t.map { it.artist }); assertEquals(listOf(61.5, 185.0), t.map { it.duration })
+        assertEquals("https://archive.org/download/label-01/02%20Second%20%232.mp3", t[1].streamUrl); assertEquals(2009, t[0].year)
+        assertTrue(t.all { it.downloadable && it.isFull }); assertEquals(2, t.map { it.id }.toSet().size)
+        for (body in listOf(item("https://example.com/all-rights-reserved"), item("https://evil.com/?creativecommons.org/licenses/by/3.0/"), item(cc, ""","access-restricted-item":"true""""), "[]", "{}")) assertEquals(emptyList(), Archive.parseItem(body))
+        assertTrue(Archive.query("a OR b) \"", null).endsWith("""AND "a" AND "OR" AND "b"""")); assertTrue(Archive.query(null, "hip hop").endsWith("""AND subject:"hip hop""""))
+        fun title(t: String) = Archive.parseItem("""{"metadata":{"identifier":"i","creator":"Band","licenseurl":"$cc"},"files":[{"name":"a.mp3","length":"9","title":"$t"},{"name":"show.mp3","length":"7200"}]}""").single().title
+        for ((raw, want) in listOf("01 - Band - Song" to "Song", "1-19 - Song" to "Song", "1.01 - Song" to "Song", "01.Song" to "Song", "01 Song" to "Song", "24 Hours" to "24 Hours", "1999" to "1999", "7" to "7")) assertEquals(want, title(raw))
+        assertEquals(listOf("x", "y"), Archive.parseSearch("""{"response":{"docs":[{"identifier":"x"},{"identifier":"y"}]}}"""))
+        assertEquals("Second", Archive.mix(listOf(t), "second")[0].title); assertEquals(1, Archive.mix(listOf(t), null, each = 1).size)
+    }
+
     @Test fun `service responses`() {
         val it = ITunes.parse("""{"results":[{"trackId":5,"trackName":"T","artistName":"A","collectionName":"C","trackTimeMillis":200000,"artworkUrl100":"https://is1-ssl.mzstatic.com/image/x/source/100x100bb.jpg","previewUrl":"https://p/a.m4a","releaseDate":"2001-02-03T00:00:00Z"},{"trackId":6,"trackName":"no preview"}]}""")
         assertEquals("https://is1-ssl.mzstatic.com/image/x/source/600x600bb.jpg", it.single().coverUrl); assertEquals(200.0, it.single().duration)
@@ -146,5 +166,110 @@ class TextTest {
         val single = VideoCandidate("s", "Song", "Band", 200, "s", "Song"); val album = VideoCandidate("a", "Song", "Band", 203, "a", "Big Album (Deluxe)")
         assertEquals("a", pickCover(listOf(single, album), SongName("Band", "Song"), 200.0, "Big Album")?.videoId); assertEquals("s", pickCover(listOf(single, album), SongName("Band", "Song"), 200.0)?.videoId)
         assertTrue("\"query\":\"a \\\"b\\\"\"" in YouTubeMusic.request("a \"b\""))
+    }
+
+    @Test fun `finds the song in a file named after a video`() {
+        fun rip(artist: String, title: String, name: String, seconds: Double) = file(title, artist, seconds).copy(fileName = "$name.mp3")
+        val stem = "Mere Mehboob Mere Sanam - 4K HDR Video  Udit Narayan, Alka Yagnik  Shahrukh Khan, Juhi Chawla"
+        val swapped = rip("Mere Mehboob Mere Sanam", "4K HDR Video  Udit Narayan, Alka Yagnik  Shahrukh Khan, Juhi Chawla", stem, 327.0)
+        val film = VideoCandidate("film", "Mere Mehboob Mere Sanam", "Udit Narayan, Alka Yagnik", 420, "art", "Meri Kalam Se"); val cover = VideoCandidate("cover", "Mere mehboob mere sanam", "Zeeshans", 217, "art")
+        assertEquals("film", pickByName(listOf(cover, film), swapped)?.videoId)
+        assertEquals("film", pickByName(listOf(film), swapped.copy(artist = "Unknown artist", title = "Mere Mehboob Mere Sanam 4K HDR Video Udit Narayan Alka Yagnik", fileName = null))?.videoId)
+        assertNull(pickByName(listOf(cover), swapped))
+        assertTrue(coverQueries(swapped).none { "4K" in it }, coverQueries(swapped).toString())
+        // Only the film and its actors are named.
+        val dilSe = VideoCandidate("dilse", "Chaiyya Chaiyya", "Sukhwinder Singh & Sapna Awasthi", 407, "art", "Dil Se (Original Motion Picture Soundtrack)")
+        val chaiyya = rip("Unknown artist", "Chaiyya Chaiyya Dil Se.. Shah Rukh Khan Malaika Arora Khan", "Chaiyya Chaiyya Dil Se.. Shah Rukh Khan Malaika Arora Khan", 381.0)
+        assertEquals("dilse", pickByName(listOf(dilSe), chaiyya)?.videoId); assertNull(pickByName(listOf(dilSe.copy(album = "Best of")), chaiyya))
+        assertEquals("Sukhwinder Singh & Sapna Awasthi", rightNames(chaiyya, dilSe)?.artist)
+        // Long searches are answered unreliably.
+        assertTrue("Harrdy Sandhu Bijlee Bijlee" in coverQueries(rip("Harrdy Sandhu", "Bijlee Bijlee ft Palak Tiwari Jaani B Praak", "Harrdy Sandhu - Bijlee Bijlee ft Palak Tiwari Jaani B Praak", 170.0)))
+        // Another song by the same singer whose title is only part of the name.
+        assertNull(pickByName(listOf(VideoCandidate("x", "Shape", "Ed Sheeran", 230, "art"), VideoCandidate("y", "Ed Sheeran", "Ed Sheeran", 234, "art")), rip("Ed Sheeran", "Shape of You", "Ed Sheeran - Shape of You", 234.0)))
+        assertEquals(emptyList(), coverQueries(rip("Unknown artist", "AUD-20240101-WA0003", "AUD-20240101-WA0003", 60.0)))
+        val upload = VideoCandidate("up", "Mere Mehboob Mere Sanam - 4K HDR Video | Udit Narayan, Alka Yagnik | Shahrukh Khan, Juhi Chawla", "x", 327)
+        assertEquals("up", pickUpload(listOf(film, upload), swapped)?.videoId); assertNull(pickUpload(listOf(upload.copy(duration = 340)), swapped))
+    }
+
+    @Test fun `puts swapped names right`() {
+        fun song(title: String, artist: String) = VideoCandidate("v", title, artist, 180, "art")
+        val mai = song("Banjaara Mai Tera", "Banjaare & Roni")
+        assertEquals(SongName("Banjaare", "Banjaara Mai Tera"), rightNames(file("Banjaare (Official Video)", "Banjaara Mai Tera", 178.0), mai))
+        assertEquals("Mere Mehboob Mere Sanam", rightNames(file("4K HDR Video Udit Narayan, Alka Yagnik", "Mere Mehboob Mere Sanam", 327.0), song("Mere Mehboob Mere Sanam", "Udit Narayan, Alka Yagnik"))?.title)
+        assertEquals(SongName("Swaroop Raj Acharya", "Bal Garera"), rightNames(file("Bal Garera by Swaroop Raj Acharya", "Unknown artist", 396.0), song("Bal Garera", "Swaroop Raj Acharya")))
+        assertEquals(SongName("sombr", "back to friends"), rightNames(file("back to friends (official audio)", "sombr", 200.0), song("back to friends", "sombr")))
+        // The file never says who sings it, or names the film or the uploader.
+        assertEquals(SongName("Banjaare & Roni", "Banjaara Mai Tera"), rightNames(file("Banjaara Mai Tera", "Unknown artist", 178.0), mai))
+        assertEquals("Vishal Mishra", rightNames(file("Kaise Hua", "T Series", 230.0), song("Kaise Hua", "Vishal Mishra"))?.artist)
+        assertEquals(SongName("Sachet-Parampara", "Bekhayali"), rightNames(file("Bekhayali Full Song Kabir Singh Sachet Parampara", "Unknown artist", 371.0), song("Bekhayali (Arijit Singh Version) [From \"Kabir Singh\"]", "Arijit Singh & Sachet-Parampara")))
+        // Fine as they are.
+        assertNull(rightNames(file("Back In Black", "AC DC", 255.0), song("Back In Black", "AC/DC")))
+        assertEquals(SongName("Vishal Mishra", "Kaise Hua (Live)"), rightNames(file("Kaise Hua (Live)", "T Series", 230.0), song("Kaise Hua", "Vishal Mishra")))
+        assertEquals("Tujhe Sochta Hoon", rightNames(file("Music Video Jannat 2", "KK Tujhe Sochta Hoon", 303.0), song("Tujhe Sochta Hoon", "Pritam, KK"))?.title)
+        // Not on YouTube Music, but its singer is.
+        val others = listOf(song("Timi Nai Hau", "Nabin K. Bhattarai"), song("Something", "Nepali"))
+        assertEquals(SongName("Nabin K. Bhattarai", "Timi Hau Lakhau Ko Dhadkan"), namesFromFile(file("Timi Hau Lakhau Ko Dhadkan Nabin K Bhattarai Superhit Nepali", "Unknown artist", 210.0), others))
+        assertEquals(SongName("Nabin K. Bhattarai", "Ali Ali"), namesFromFile(file("Nabin K Bhattarai Ali Ali (Official Music Video)", "Unknown artist", 210.0), others))
+        assertEquals(SongName("Nabin K. Bhattarai", "Ali Ali"), namesFromFile(file("Nabin K Bhattarai (Official Video)", "Ali Ali", 210.0), others))
+        assertNull(namesFromFile(file("Ali Ali", "Nabin K Bhattarai", 210.0), others)); assertNull(namesFromFile(file("basantaa", "Unknown artist", 210.0), others))
+        assertNull(rightNames(file("Banjaara Mai Tera", "Banjaare", 178.0), mai))
+        assertNull(rightNames(file("Baby", "Baby", 178.0), song("Baby", "Baby")))
+    }
+
+    @Test fun `reads timed lyrics from youtube music`() {
+        fun line(text: String, from: Int, to: Int) = """{"lyricLine":"$text","cueRange":{"startTimeMilliseconds":"$from","endTimeMilliseconds":"$to"}}"""
+        fun page(vararg lines: String) = """{"contents":{"x":[{"timedLyricsData":[${lines.joinToString(",")}]}]}}"""
+        val l = YouTubeMusic.parseLyrics(page(line("♪", 0, 1500), line("One", 1500, 4000), line("Two", 4000, 6000), line("Three", 20000, 22000)), 23.0)!!
+        assertTrue(l.synced); assertEquals(23.0, l.duration)
+        assertEquals(listOf(0.0 to "", 1.5 to "One", 4.0 to "Two", 6.0 to "", 20.0 to "Three"), l.lines.map { it.time to it.text })
+        // Words without times, in either shape, are never passed off as synced.
+        val bare = YouTubeMusic.parseLyrics(page("""{"lyricLine":"One"}""", """{"lyricLine":"Two"}"""), 23.0)!!
+        assertEquals(false, bare.synced); assertEquals(listOf("One", "Two"), bare.lines.map { it.text })
+        assertEquals(false, YouTubeMusic.parseLyrics("""{"a":{"musicDescriptionShelfRenderer":{"description":{"runs":[{"text":"One\nTwo"}]}}}}""", 23.0)!!.synced)
+        assertNull(YouTubeMusic.parseLyrics("""{"contents":{"messageRenderer":{}}}""", 23.0))
+        assertEquals("MPLYt_1", YouTubeMusic.parseLyricsPage("""{"tabs":[{"browseEndpoint":{"browseId":"MPTR"}},{"endpoint":{"browseEndpoint":{"browseId":"MPLYt_1"}}}]}""")); assertNull(YouTubeMusic.parseLyricsPage("{}"))
+    }
+
+    @Test fun `saved lyrics keep their origin and length`() {
+        val l = Lyrics(true, listOf(LyricLine(1.5, "One"), LyricLine(61.25, "")), "YouTube Music", 200.0)
+        assertEquals(l, parseSavedLrc(l.toLrc()))
+        val words = l.copy(synced = false, lines = listOf(LyricLine(0.0, "One"), LyricLine(0.0, "Two")))
+        assertEquals(words, parseSavedLrc(words.toLrc()))
+        assertEquals(SAVED, parseSavedLrc("[00:01.00]x")!!.source)
+    }
+
+    @Test fun `lines lyrics up with a file of another length`() {
+        val l = Lyrics(true, listOf(LyricLine(30.0, "One")), "x", 200.0)
+        assertTrue(l.needsLiningUp(230.0)); assertEquals(false, l.needsLiningUp(201.5)); assertEquals(false, l.copy(duration = null).needsLiningUp(230.0)); assertEquals(false, l.needsLiningUp(0.0))
+        // A 25 second intro, heard through headphones that lag.
+        val t = LyricTiming(latencyMs = 200); val nudged = t.copy(nudgeMs = t.nudgeFor(30.0, 55.0))
+        assertEquals(0, activeLine(l.lines, nudged.lyricTime(55.0))); assertEquals(-1, activeLine(l.lines, nudged.lyricTime(54.9)))
+        assertEquals(55.0, nudged.seekFor(30.0), 0.02)
+    }
+
+    @Test fun `prefers the cut of a song that is as long as the file`() {
+        fun v(id: String, title: String, artist: String, d: Int) = VideoCandidate(id, title, artist, d)
+        val song = v("album", "Song", "Band & Guest", 420)
+        val found = listOf(song, v("film", "Song (From \"Film\")", "Guest", 326), v("other", "Song", "Else", 327), v("live", "Song (Live)", "Band", 327), v("tune", "Tune", "Band", 327), v("video", "Band - Song (Official Music Video)", "Band", 440))
+        assertEquals(listOf("film", "album", "video"), cutsOf(song, found, 327.0).map { it.videoId }); assertEquals("video", cutsOf(song, found, 440.0)[0].videoId)
+    }
+
+    @Test fun `writes punjabi and urdu lyrics in hindi letters`() {
+        for ((from, to) in listOf(
+            "ਦੱਸ ਪੁੱਤ ਤੇਰਾ head down ਕਾਸਤੋ" to "दस्स पुत्त तेरा head down कासतो", "ਤੂੰ ਵੀ ਮੈਨੂੰ, ਰੱਖ" to "तूं वी मैनूं, रक्ख", "ਉਂਗਲ਼ਾਂ ਜ਼ੇਹਰ ਸ਼ਾਮ" to "उंगलां ज़ेहर शाम",
+            "ગોતી લો તમે" to "गोती लो तमे",
+            "قسمت میں میری چین سے جینا لکھ دے" to "क़िस्मत में मेरी चैन से जीना लिख दे", "عشقِ من، کیا؟" to "इश्क़-ए मन, क्या?", "ایسے کیسے، میری جاناں؟" to "ऐसे कैसे, मेरी जानां?",
+            "آواز ٹھنڈی، ٹوٹے گا" to "आवाज़ ठंडी, टूटेगा", "میں نے دل میں رکھا" to "मैंने दिल में रखा",
+            "جادو کیا؟" to "जादू किया?", "تیرے پیار 'چ" to "तेरे प्यार 'च",
+        )) assertEquals(java.text.Normalizer.normalize(to, java.text.Normalizer.Form.NFC), java.text.Normalizer.normalize(toDevanagari(from), java.text.Normalizer.Form.NFC))
+        fun l(t: String) = Lyrics(true, listOf(LyricLine(1.0, t)), "x", 9.0)
+        // Only the letters change. Arabic songs, Nepali, English and Korean stay as they are.
+        assertEquals(1.0, l("میں ہے").readable().lines[0].time)
+        for (t in listOf("حبيبي يا نور العين", "ए, चन्द्रमा, मेरी", "Nice to meet you", "사랑해")) assertEquals(t, l(t).readable().lines[0].text)
+    }
+
+    @Test fun `prefers lyrics in known letters among those that fit`() {
+        val body = """[{"duration":200,"syncedLyrics":"[00:01.00]میں ہے"},{"duration":201,"syncedLyrics":"[00:01.00]Main hai"},{"duration":240,"syncedLyrics":"[00:01.00]far"}]"""
+        assertEquals("Main hai", LrcLib.parseSearch(body, 200.0)!!.lines[0].text)
     }
 }

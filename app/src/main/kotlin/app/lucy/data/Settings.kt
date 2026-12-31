@@ -25,9 +25,22 @@ data class Settings(
     val playOverOthers: Boolean = true,
     val lockScreenLyrics: Boolean = true,
     val youtubeKey: String = "",
+    /** Add songs by themselves when they appear on the phone. */
+    val autoAdd: Boolean = true,
+    /** The question for the audio permission was waved away. */
+    val autoAddAsked: Boolean = false,
     /** Look up covers on YouTube for files that have none. */
     val autoCovers: Boolean = true,
+    /** Covers and lyrics both follow this one. */
     val coversOnMobile: Boolean = false,
+    /** Discover shows only songs that can be saved for offline. */
+    val onlyDownloads: Boolean = false,
+    /** Fetch lyrics ahead of time for the songs on this phone. */
+    val autoLyrics: Boolean = true,
+    /** Take a song out when it is in the library twice. */
+    val autoDuplicates: Boolean = true,
+    /** Lyric corrections made before 1.9 were made up for a clock that was wrong after a jump. They are dropped once. */
+    val exactClock: Boolean = false,
     /** Per track lyric nudge in milliseconds. */
     val nudges: Map<String, Int> = emptyMap(),
     /** Per clip: where in the song it starts, learned from tapping a line. */

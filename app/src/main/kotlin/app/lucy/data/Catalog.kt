@@ -4,11 +4,15 @@ import app.lucy.core.Lookup
 import app.lucy.core.SongName
 import app.lucy.core.Track
 import app.lucy.core.VideoCandidate
+import app.lucy.core.net.Archive
 import app.lucy.core.net.Audius
 import app.lucy.core.net.ITunes
 import app.lucy.core.net.YouTube
 import app.lucy.core.net.YouTubeMusic
 import app.lucy.core.rankCandidates
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -43,6 +47,24 @@ class Catalog(private val youtubeKey: () -> String) {
         Audius.parse(Http.text("${Audius.BASE}/tracks/trending?limit=40&time=week" + (genre?.let { "&genre=${Http.enc(it)}" } ?: "")))
     }
 
+    /** Audius songs whose artist allows downloads. Its own filter lets others through, so the answer is filtered again. */
+    suspend fun freeToKeep(term: String?, genre: String?): List<Track> = cached("k:$term:$genre", 30) {
+        val what = if (term != null) "&query=${Http.enc(term)}" else "&sort_method=popular" + (genre?.let { "&genre=${Http.enc(it)}" } ?: "")
+        Audius.parse(Http.text("${Audius.BASE}/tracks/search?limit=100&has_downloads=true$what")).filter { it.downloadable }.distinctBy { it.id }
+    }
+
+    /** Songs that may be kept, from the Internet Archive. [subject] is one of its tags. */
+    suspend fun archive(term: String?, subject: String?): List<Track> = cached("ia:$term:$subject", 60) {
+        val sort = if (term == null) "&sort[]=week+desc" else ""
+        val ids = Archive.parseSearch(Http.text("${Archive.BASE}/advancedsearch.php?output=json&rows=12&fl[]=identifier$sort&q=${Http.enc(Archive.query(term, subject))}"))
+        // The search knows albums, the songs are in each album's own description. One bad album must not hide the rest.
+        val albums = coroutineScope {
+            ids.map { id -> async { runCatching { Archive.parseItem(Http.text("${Archive.BASE}/metadata/${Http.enc(id)}")) } } }.awaitAll()
+        }
+        if (albums.isNotEmpty() && albums.all { it.isFailure }) throw albums.first().exceptionOrNull() as? IOException ?: IOException("The Internet Archive did not answer")
+        Archive.mix(albums.map { it.getOrDefault(emptyList()) }, term)
+    }
+
     /**
      * Videos for a song, best match first. A key allows about a hundred searches a day, so bulk
      * work sets [spareKey] and leaves them for playing.
@@ -67,6 +89,12 @@ class Catalog(private val youtubeKey: () -> String) {
         val query = "${song.artist} ${song.title}".trim()
         val found = cached("m:$query", 6 * 60) { YouTubeMusic.parse(Http.text(YouTubeMusic.URL, mapOf("User-Agent" to Http.DESKTOP), json = YouTubeMusic.request(query))) }
         return rankCandidates(found, song, duration)
+    }
+
+    /** YouTube Music's videos of a song. An official one has lyrics timed to itself, intro and all. */
+    suspend fun musicVideos(song: SongName): List<VideoCandidate> {
+        val query = "${song.artist} ${song.title}".trim()
+        return cached("v:$query", 6 * 60) { YouTubeMusic.parse(Http.text(YouTubeMusic.URL, mapOf("User-Agent" to Http.DESKTOP), json = YouTubeMusic.request(query, videos = true))) }
     }
 
     private suspend fun byApi(query: String, key: String): List<VideoCandidate> {

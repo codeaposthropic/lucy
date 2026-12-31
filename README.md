@@ -3,9 +3,13 @@
 A free music player for Android. No ads, no tracking, and no account needed. Connecting YouTube is optional.
 
 - Plays FLAC, ALAC, WAV, AIFF, MP3, AAC, OGG and Opus from the phone, offline
+- New songs on the phone are added by themselves, also with Lucy closed. Ringtones, voice notes and songs you removed stay out
+- Letters down the side of the song list: slide along them to jump, with Hindi and other scripts after Z
+- Songs that are in the library twice, with the same title, artist and sound, are removed by themselves. The better file stays, and the other goes to the phone's trash
 - 10-band EQ with bass and air shelves, true-peak limiter, ReplayGain, crossfade and gapless albums
-- Synced lyrics from `.lrc` files or LRCLIB, kept on the phone after the first time
+- Synced lyrics from `.lrc` files, YouTube Music or LRCLIB, fetched ahead of time for the songs on the phone so they work offline. Hold a line to line it up with what you hear
 - Discover: full songs from Audius that play in the background and can be downloaded when the artist allows it
+- Free Creative Commons albums from the Internet Archive's netlabels, all downloadable, and a filter that shows only songs that can be kept
 - For you: new songs based on your YouTube likes, the latest music from channels you follow, and your liked songs ([set-up](docs/google-sign-in.md)). Likes and dislikes from Spotify can shape it too ([how](docs/spotify.md))
 - Album covers from YouTube Music (or the video's picture) for the songs on the phone, found by title, artist and length and kept offline
 - YouTube songs in the official player with synced lyrics. Its rules apply: the video stays visible, playback pauses with the screen off, and the sound does not go through the EQ

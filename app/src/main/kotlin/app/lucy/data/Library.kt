@@ -3,6 +3,7 @@ package app.lucy.data
 import android.content.Context
 import android.net.Uri
 import app.lucy.core.Playlist
+import app.lucy.core.RemovedSong
 import app.lucy.core.SyncLink
 import app.lucy.core.Track
 import app.lucy.core.TrackKind
@@ -21,6 +22,14 @@ data class LibraryData(
     /** Catalogue songs that were played or queued without being saved. */
     val passing: List<Track> = emptyList(),
     val demoLikes: Set<String> = emptySet(),
+    /** Duplicates that were taken out, newest first. */
+    val removed: List<RemovedSong> = emptyList(),
+    /** Songs brought back from [removed]. They are never taken out again. */
+    val apart: Set<String> = emptySet(),
+    /** Pairs with the same names that turned out to be different recordings. */
+    val different: Set<String> = emptySet(),
+    /** Ids of songs from the phone that were taken out of the library. They never come back by themselves. */
+    val forgotten: Set<String> = emptySet(),
 )
 
 class Library(context: Context, scope: CoroutineScope) {
@@ -37,11 +46,14 @@ class Library(context: Context, scope: CoroutineScope) {
 
     fun demoTracks(data: LibraryData = store.value) = demoTracks.map { it.copy(liked = it.id in data.demoLikes) }
 
+    /** A song by its id. The id of a removed duplicate, for example in the queue, leads to the copy that was kept. */
     fun find(id: String): Track? {
         val data = store.value
         val cached = indexed
         val map = if (cached?.first === data) cached.second else {
-            (data.passing + demoTracks(data) + data.tracks).associateBy { it.id }.also { indexed = data to it }
+            (data.passing + demoTracks(data) + data.tracks).associateBy { it.id }.let { all ->
+                all + data.removed.filter { it.track.id !in all }.mapNotNull { r -> all[r.keptId]?.let { r.track.id to it } }
+            }.also { indexed = data to it }
         }
         return map[id]
     }
@@ -49,7 +61,7 @@ class Library(context: Context, scope: CoroutineScope) {
     fun isSaved(id: String) = store.value.tracks.any { it.id == id }
 
     fun save(track: Track) = store.update { d ->
-        if (d.tracks.any { it.id == track.id }) d else d.copy(tracks = d.tracks + track.copy(addedAt = System.currentTimeMillis()), passing = d.passing.filter { it.id != track.id })
+        if (d.tracks.any { it.id == track.id }) d else d.copy(tracks = d.tracks + track.copy(addedAt = System.currentTimeMillis()), passing = d.passing.filter { it.id != track.id }, forgotten = d.forgotten - track.id, removed = d.removed.filter { it.track.id != track.id })
     }
 
     /** Remembers catalogue songs so the queue can show them after a restart. */
@@ -76,11 +88,12 @@ class Library(context: Context, scope: CoroutineScope) {
             d.copy(
                 tracks = d.tracks.filter { it.id != track.id },
                 playlists = d.playlists.map { it.copy(trackIds = it.trackIds - track.id) },
+                forgotten = if (track.kind == TrackKind.LOCAL) d.forgotten + track.id else d.forgotten,
             )
         }
         File(lyrics, "${track.id}.lrc").delete()
         File(offline, "${track.id}.mp3").delete()
-        for (c in listOfNotNull(track.coverFile, track.ownCover)) if (store.value.tracks.none { it.coverFile == c || it.ownCover == c }) File(covers, c).delete()
+        for (c in listOfNotNull(track.coverFile, track.ownCover)) if (store.value.let { d -> d.tracks + d.removed.map { it.track } }.none { it.coverFile == c || it.ownCover == c }) File(covers, c).delete()
     }
 
     fun createPlaylist(name: String, ids: List<String> = emptyList()): Playlist {

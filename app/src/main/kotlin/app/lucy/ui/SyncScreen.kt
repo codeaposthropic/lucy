@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.lucy.R
@@ -41,8 +42,10 @@ import app.lucy.core.matchTrack
 import app.lucy.core.parseVideoId
 import app.lucy.core.splitArtistTitle
 import app.lucy.data.CoverPhase
+import app.lucy.data.LyricsPhase
 import app.lucy.data.coverSearched
 import app.lucy.data.lacksCover
+import app.lucy.data.lacksLyrics
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -111,9 +114,13 @@ fun SyncScreen(padding: PaddingValues) {
         }
         if (data.links.isNotEmpty()) item { SectionTitle("Linked songs") }
         items(data.links, key = { it.videoId }) { LinkRow(it, data.tracks) }
+        item { NewSongsSettings() }
         item { CoverSettings() }
+        item { LyricSettings() }
+        item { DuplicateSettings() }
         item { TransferDemo(data.links) }
         item { KeyField() }
+        item { Version() }
     }
 }
 
@@ -141,6 +148,14 @@ private fun LinkRow(link: SyncLink, tracks: List<Track>) {
     }
 }
 
+/** So that a question about a problem can be answered with a number. */
+@Composable
+private fun Version() {
+    val context = LocalContext.current
+    val name = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+    Label("Lucy $name", Type.small, Ink.faint, Modifier.padding(horizontal = 20.dp, vertical = 18.dp))
+}
+
 @Composable
 private fun CoverSettings() {
     val model = LocalModel.current
@@ -148,20 +163,40 @@ private fun CoverSettings() {
     val c by model.app.covers.status.collectAsState()
     val data by model.library.store.state.collectAsState()
     val unmatched = data.tracks.count { it.lacksCover && it.coverSearched }
-    SectionTitle("Covers for your songs", note = when (c.phase) {
+    SectionTitle("Covers and names for your songs", note = when (c.phase) {
         CoverPhase.LOOKING -> "Working on it, ${c.left} left."
         CoverPhase.NEEDS_WIFI -> "${songs(c.left)} waiting for Wi-Fi."
         CoverPhase.OFFLINE -> "${songs(c.left)} waiting for a connection."
-        CoverPhase.TROUBLE -> "YouTube isn't answering. ${songs(c.left)} waiting."
+        CoverPhase.TROUBLE -> "${songs(c.left)} waiting. ${again(c)}" + (c.refusal?.let { " (YouTube: ${it.status})" } ?: "")
         CoverPhase.PAUSED -> "Stopped with ${songs(c.left)} to go."
         else -> if (unmatched > 0) "${songs(unmatched)} had no clear match on YouTube." else "Covers you pick yourself are never replaced."
     })
-    SwitchRow("Find covers on YouTube", "Album art from YouTube Music for the songs on this phone. Lucy sends the song's name and artist, and keeps the picture for offline.", s.autoCovers) { on -> model.app.settings.update { it.copy(autoCovers = on) } }
+    SwitchRow("Find covers on YouTube", "Album art from YouTube Music for the songs on this phone. A clear match also corrects the song and artist names. Goes on with Lucy closed, whenever Android allows it. Lucy sends the song's name and artist, and keeps the picture for offline.", s.autoCovers) { on -> model.app.settings.update { it.copy(autoCovers = on) } }
     if (s.autoCovers) {
-        SwitchRow("Also on mobile data", "Otherwise Lucy waits for Wi-Fi.", s.coversOnMobile) { on -> model.app.settings.update { it.copy(coversOnMobile = on) } }
+        SwitchRow("Also on mobile data", "For covers and lyrics. Otherwise Lucy waits for Wi-Fi.", s.coversOnMobile) { on -> model.app.settings.update { it.copy(coversOnMobile = on) } }
         if (c.phase == CoverPhase.PAUSED || c.phase == CoverPhase.TROUBLE) QuietButton("Continue", R.drawable.ic_image, Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { model.app.covers.resume() }
         else if (c.phase == CoverPhase.IDLE && unmatched > 0) QuietButton("Look again", R.drawable.ic_refresh_cw, Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { model.app.covers.lookAgain() }
     }
+}
+
+@Composable
+private fun LyricSettings() {
+    val model = LocalModel.current
+    val s by model.settings.collectAsState()
+    val l by model.app.lyricsFinder.status.collectAsState()
+    val data by model.library.store.state.collectAsState()
+    val missing = data.tracks.count { it.lacksLyrics }
+    SectionTitle("Lyrics for your songs", note = when (l.phase) {
+        LyricsPhase.LOOKING -> "Working on it, ${l.left} left."
+        LyricsPhase.AFTER_COVERS -> "${songs(l.left)} next, once their names are checked."
+        LyricsPhase.NEEDS_WIFI -> "${songs(l.left)} waiting for Wi-Fi."
+        LyricsPhase.OFFLINE -> "${songs(l.left)} waiting for a connection."
+        LyricsPhase.TROUBLE -> "A lyrics service didn't answer. ${songs(l.left)} will be tried again."
+        else -> if (missing > 0) "${songs(missing)} had no synced lyrics." else "Kept on this phone, so they follow along offline too."
+    })
+    SwitchRow("Get synced lyrics", "For all songs on this phone, without playing them. From YouTube Music, or else LRCLIB. Goes on with Lucy closed, whenever Android allows it. Lucy sends the song's name and artist.", s.autoLyrics) { on -> model.app.settings.update { it.copy(autoLyrics = on) } }
+    if (l.phase == LyricsPhase.TROUBLE) QuietButton("Continue", R.drawable.ic_mic_vocal, Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { model.app.lyricsFinder.resume() }
+    else if (l.phase == LyricsPhase.IDLE && missing > 0) QuietButton("Look again", R.drawable.ic_refresh_cw, Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { model.app.lyricsFinder.lookAgain() }
 }
 
 /** The .part safety steps, shown with made-up bytes. No YouTube audio is ever downloaded. */

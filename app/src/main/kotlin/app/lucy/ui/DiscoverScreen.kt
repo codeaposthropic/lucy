@@ -53,6 +53,9 @@ private fun rememberLoad(vararg keys: Any?, retry: Int, load: suspend () -> List
     return state
 }
 
+/** What the Internet Archive calls each genre above, where the name differs. */
+private val SUBJECTS = mapOf("Hip-Hop/Rap" to "hip hop", "Lo-Fi" to "lo-fi", "Drum & Bass" to "drum and bass", "R&B/Soul" to "soul")
+
 private val GENRES = listOf(null to "All", "Electronic" to "Electronic", "Hip-Hop/Rap" to "Hip-hop", "Lo-Fi" to "Lo-fi", "House" to "House", "Drum & Bass" to "Drum & bass", "Ambient" to "Ambient", "Rock" to "Rock", "Pop" to "Pop", "Jazz" to "Jazz", "R&B/Soul" to "R&B", "Metal" to "Metal")
 private val MOODS = listOf("Focus" to "instrumental focus", "Gaming" to "phonk drift", "Late night" to "late night r&b", "Acoustic" to "acoustic indie", "Workout" to "workout rap", "Jazz classics" to "jazz classics")
 
@@ -65,18 +68,26 @@ fun DiscoverScreen(padding: PaddingValues) {
     var retry by remember { mutableIntStateOf(0) }
     var genre by remember { mutableStateOf(GENRES[0]) }
     val searching = term.isNotEmpty()
-    val free = rememberLoad(term, genre, retry = retry) { if (searching) model.app.catalog.freeSearch(term) else model.app.catalog.freeTrending(genre.first) }
-    val every = if (searching) rememberLoad(term, "i", retry = retry) { model.app.catalog.search(term) } else null
+    val settings by model.settings.collectAsState()
+    val only = settings.onlyDownloads
+    val free = rememberLoad(term, genre, only, retry = retry) { if (only) model.app.catalog.freeToKeep(term.ifEmpty { null }, genre.first) else if (searching) model.app.catalog.freeSearch(term) else model.app.catalog.freeTrending(genre.first) }
+    val archive = rememberLoad(term, genre, "ia", retry = retry) { if (searching) model.app.catalog.archive(term, null) else model.app.catalog.archive(null, genre.first?.let { SUBJECTS[it] ?: it.lowercase() }) }
+    val every = if (searching && !only) rememberLoad(term, "i", retry = retry) { model.app.catalog.search(term) } else null
 
     LazyColumn(contentPadding = padding, modifier = Modifier.fillMaxSize()) {
         item {
             Label("Discover", Type.hero, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 14.dp))
             Field(model.search, "Song, artist or album", Modifier.padding(horizontal = 20.dp), R.drawable.ic_search, onSubmit = { term = model.search.trim() }) { model.search = it }
+            Choices(listOf(false, true), only, { if (it) "Can be downloaded" else "All songs" }, Modifier.padding(top = 12.dp)) { on -> model.app.settings.update { it.copy(onlyDownloads = on) } }
         }
-        if (!searching) item { Column { ForYouSection() } }
-        item { SectionTitle(if (searching) "Free full songs" else "Free full songs, trending", note = "From Audius. They play with your EQ, in the background and over games. The arrow downloads a song to your library.") }
+        if (!searching && !only) item { Column { ForYouSection() } }
+        item { SectionTitle(if (searching || only) "Free full songs" else "Free full songs, trending", note = if (only) "From Audius, only where the artist allows downloads. The arrow saves a song for offline." else "From Audius. They play with your EQ, in the background and over games. The arrow downloads a song to your library.") }
         if (!searching) item { Choices(GENRES, genre, { it.second }, Modifier.padding(bottom = 8.dp)) { genre = it } }
-        tracks(free, "Nothing free matches that. Look below for the official song.", { retry++ }) { t, list ->
+        tracks(free, if (only) "No Audius song here can be downloaded. Look below for more." else "Nothing free matches that. Look below for the official song.", { retry++ }) { t, list ->
+            TrackRow(t, now.track?.id == t.id, extra = { OfflineButton(t) }) { model.play(t, list) }
+        }
+        item { SectionTitle("Free albums to keep", note = "From the Internet Archive. Every song here can be downloaded and plays offline.") }
+        tracks(archive, "Nothing in the Internet Archive matches that.", { retry++ }) { t, list ->
             TrackRow(t, now.track?.id == t.id, extra = { OfflineButton(t) }) { model.play(t, list) }
         }
         if (every != null) {
@@ -84,7 +95,7 @@ fun DiscoverScreen(padding: PaddingValues) {
             tracks(every, "No songs match that.", { retry++ }) { t, list ->
                 TrackRow(t, now.track?.id == t.id, extra = { ClipButton(t) }) { model.playVideo(t, list) }
             }
-        } else items(MOODS, key = { it.first }) { (name, query) -> MoodShelf(name, query, retry) }
+        } else if (!searching && !only) items(MOODS, key = { it.first }) { (name, query) -> MoodShelf(name, query, retry) }
     }
 }
 
