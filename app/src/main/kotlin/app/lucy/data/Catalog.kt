@@ -47,6 +47,12 @@ class Catalog(private val youtubeKey: () -> String) {
         Audius.parse(Http.text("${Audius.BASE}/tracks/trending?limit=40&time=week" + (genre?.let { "&genre=${Http.enc(it)}" } ?: "")))
     }
 
+    /** Audius songs whose artist allows downloads. Its own filter lets others through, so the answer is filtered again. */
+    suspend fun freeToKeep(term: String?, genre: String?): List<Track> = cached("k:$term:$genre", 30) {
+        val what = if (term != null) "&query=${Http.enc(term)}" else "&sort_method=popular" + (genre?.let { "&genre=${Http.enc(it)}" } ?: "")
+        Audius.parse(Http.text("${Audius.BASE}/tracks/search?limit=100&has_downloads=true$what")).filter { it.downloadable }.distinctBy { it.id }
+    }
+
     /** Songs that may be kept, from the Internet Archive. [subject] is one of its tags. */
     suspend fun archive(term: String?, subject: String?): List<Track> = cached("ia:$term:$subject", 60) {
         val sort = if (term == null) "&sort[]=week+desc" else ""
