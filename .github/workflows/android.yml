@@ -13,6 +13,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs:
+      signed: ${{ steps.key.outputs.signed }}
     env:
       LUCY_KEYSTORE: ${{ secrets.LUCY_KEYSTORE_BASE64 }}
     steps:
@@ -30,12 +32,14 @@ jobs:
         run: ./gradlew :core:test -Dfixtures=/tmp/fixtures
       # Without the two secrets the APK gets a throwaway key: it installs, but not on top of an earlier build.
       - name: Prepare the signing key
+        id: key
         if: env.LUCY_KEYSTORE != ''
         env:
           PASSWORD: ${{ secrets.LUCY_KEYSTORE_PASSWORD }}
         run: |
           echo "$LUCY_KEYSTORE" | base64 -d > lucy.keystore
           printf 'storeFile=lucy.keystore\nstorePassword=%s\nkeyAlias=lucy\nkeyPassword=%s\n' "$PASSWORD" "$PASSWORD" > signing.properties
+          echo "signed=true" >> "$GITHUB_OUTPUT"
       - name: Build the APK
         run: |
           export LUCY_BUILD=$((GITHUB_RUN_NUMBER + 100))
@@ -47,8 +51,9 @@ jobs:
           path: lucy.apk
 
   # A download page that works on the phone without signing in to GitHub.
+  # Only with Lucy's own key: an APK with a throwaway key can't update an installed Lucy.
   release:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && needs.apk.outputs.signed == 'true'
     needs: apk
     runs-on: ubuntu-latest
     permissions:
