@@ -63,3 +63,98 @@ private fun isSameSong(c: VideoCandidate, want: SongName, duration: Double): Boo
     // Videos add intros and outros. Without an artist the length is the only other evidence.
     return if (artists.isEmpty()) known && abs(c.duration - duration) <= 5 else !known || abs(c.duration - duration) <= 45
 }
+
+// ---- Files named after a video: "Song - 4K HDR Video Singer, Singer | Film | Actor" ----
+
+private val NOISE = Regex(
+    """\b(([48]k|u?hd|hdr|hq|\d+p|\d+ ?fps|[48]k\d+fps|dolby|atmos|\d+ ?kbps|(with )?lyrics?|lyrical|full|official|music|video|audio|songs?|mv|superhit|\d0'?s|bollywood|evergreen|jukebox|remaster(ed)?|visuali[sz]er)\b[\s/]*)+""", I,
+)
+private val PIECES = Regex("""\s+[-–—~]+\s+|\s{2,}|[|｜│_•:,;/&()\[\]{}"“”]+""")
+
+/** The parts of everything the file says about itself. Words that only describe the video separate them too, because "|" often gets lost. */
+private fun pieces(track: Track): List<String> {
+    val stem = track.fileName?.substringBeforeLast('.')?.replace(NAMED_ID, "")
+    return listOfNotNull(track.artist.takeIf { fold(it) !in NOBODY }, track.title, stem)
+        .flatMap { it.replace(SITE, " ").replace(NOISE, " | ").split(PIECES) }
+        .map { it.replace(Regex("\\s+"), " ").trim(' ', '-', '.', '#') }
+        .filter { p -> fold(p).any { it.isLetter() } }.distinctBy(::fold)
+}
+
+/** Other ways to ask for a song when its tags as they stand find nothing. Most telling first. */
+fun coverQueries(track: Track): List<String> {
+    val p = pieces(track)
+    if (p.isEmpty() || p.all { piece -> fold(piece).split(' ').all { w -> w in GENERIC || w.any(Char::isDigit) } }) return emptyList()
+    // A name that lost its separators is one long part. Its first words are the title more often than not.
+    fun start(words: Int) = p[0].split(' ').take(words).joinToString(" ")
+    return (if (p[0].split(' ').size > 7) listOf(start(7), start(4)) else listOf(p.take(3).joinToString(" "), p.take(2).joinToString(" "), p[0])).distinct()
+}
+
+/**
+ * The song a messy file name talks about. This works from the result's side: its whole title must be one
+ * part of the name, and its artist must be in there too, wherever the tags put them.
+ */
+fun pickByName(found: List<VideoCandidate>, track: Track): VideoCandidate? {
+    val parts = pieces(track).map(::normalise)
+    val text = " ${fold(listOfNotNull(track.artist, track.title, track.fileName?.substringBeforeLast('.')).joinToString(" "))} "
+    fun named(words: String) = words.isNotEmpty() && " $words " in text
+    class Match(val song: VideoCandidate, val artists: Int, val off: Double)
+    return found.mapNotNull { c ->
+        val title = normalise(c.title.replace(BRACKETED, " ")).ifEmpty { normalise(c.title) }
+        val size = title.split(' ').size
+        val credits = c.channel.split(ARTIST_BREAK).map(::normalise).distinct()
+        // A song named after its artist would fit every file of theirs.
+        if (title in credits) return@mapNotNull null
+        val artists = credits.filter(::named)
+        val whole = parts.any { it == title || artists.any { a -> it == "$a $title" } }
+        // Without a separator after it, one word is not surely the title.
+        if (title.isEmpty() || !whole && (size < 2 || parts.none { it.startsWith("$title ") }) || hasSurprise(c.title, text)) return@mapNotNull null
+        val off = if (track.duration > 0 && c.duration > 0) abs(c.duration - track.duration) else 999.0
+        // Film songs exist in many lengths, all with the same cover. The less the name says, the more the length counts.
+        val limit = when {
+            artists.size >= 2 || artists.size == 1 && size >= 3 -> 1000.0
+            artists.size == 1 -> if (whole) 200.0 else 45.0
+            whole && size >= 2 -> 4.0
+            else -> return@mapNotNull null
+        }
+        if (off <= limit) Match(c, artists.size, off) else null
+    }.sortedWith(compareByDescending<Match> { named(normalise(it.song.album.replace(BRACKETED, " "))) && normalise(it.song.album) != normalise(it.song.title) }.thenByDescending { it.artists }.thenBy { it.off }).firstOrNull()?.song
+}
+
+fun uploadName(track: Track) = SongName("", (track.fileName?.substringBeforeLast('.') ?: "${track.artist} ${track.title}").replace('_', ' '))
+
+/** The very video a file was made from: the same words and the same length. */
+fun pickUpload(found: List<VideoCandidate>, track: Track): VideoCandidate? {
+    val names = listOfNotNull(track.fileName?.substringBeforeLast('.'), "${track.artist} ${track.title}")
+    return found.filter { c -> abs(c.duration - track.duration) <= 3 && names.any { similarity(it, c.title) >= 0.8 } }.maxByOrNull { c -> names.maxOf { similarity(it, c.title) } }
+}
+
+/** Asks YouTube Music for a file's song: first by its tags, then by what its name seems to say. */
+suspend fun findSong(track: Track, search: suspend (SongName) -> List<VideoCandidate>): VideoCandidate? {
+    val name = coverName(track)
+    val seen = LinkedHashMap<String, VideoCandidate>()
+    suspend fun ask(want: SongName) = search(want).onEach { seen.putIfAbsent(it.videoId, it) }
+    if (name != null) {
+        val found = ask(name)
+        (pickCover(found, name, track.duration, track.album) ?: pickByName(found, track))?.let { return it }
+    }
+    for (query in coverQueries(track)) {
+        ask(SongName("", query))
+        pickByName(seen.values.toList(), track)?.let { return it }
+    }
+    return null
+}
+
+/**
+ * The names a file should have had, when [song] shows that its own are the wrong way round or that the
+ * singer is hidden in the title. Null when the names are fine, or when the file never mentions the singer.
+ */
+fun rightNames(track: Track, song: VideoCandidate): SongName? {
+    val title = normalise(song.title.replace(BRACKETED, " "))
+    val credits = song.channel.split(ARTIST_BREAK).map(::normalise).filter { it.isNotEmpty() }
+    if (title.isEmpty() || title in credits) return null
+    fun has(field: String, words: String) = " $words " in " ${fold(field)} "
+    val singerInTitle = credits.any { has(track.title, it) }
+    val swapped = normalise(cleanTitle(track.artist)) == title && singerInTitle
+    val hidden = fold(track.artist) in NOBODY && singerInTitle && has(track.title, title)
+    return if (swapped || hidden) SongName(song.channel, song.title) else null
+}
