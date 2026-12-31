@@ -92,6 +92,44 @@ object LrcLib {
     }
 }
 
+/** YouTube Music's song search: like YouTube's, but every result carries its album's square cover. */
+object YouTubeMusic {
+    const val URL = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
+    /** Songs only, no videos, artists or playlists. */
+    private const val SONGS = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
+
+    fun request(query: String) =
+        """{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20261215.01.00","hl":"en"}},"query":${JsonPrimitive(query)},"params":"$SONGS"}"""
+
+    fun parse(body: String): List<VideoCandidate> {
+        val out = LinkedHashMap<String, VideoCandidate>()
+        fun visit(e: JsonElement) {
+            when (e) {
+                is JsonObject -> {
+                    e["musicResponsiveListItemRenderer"].obj()?.let { r -> song(r)?.let { out.putIfAbsent(it.videoId, it) } }
+                    for ((k, v) in e) if (k != "musicResponsiveListItemRenderer") visit(v)
+                }
+                is JsonArray -> e.forEach(::visit)
+                else -> {}
+            }
+        }
+        visit(JSON.parseToJsonElement(body))
+        return out.values.toList()
+    }
+
+    private fun song(r: JsonObject): VideoCandidate? {
+        val columns = r["flexColumns"].arr().orEmpty().map { c -> c.at("musicResponsiveListItemFlexColumnRenderer", "text", "runs").arr().orEmpty().joinToString("") { it.at("text").str().orEmpty() } }
+        // "Artist & Artist • Album • 3:54"
+        val facts = columns.getOrNull(1)?.split(" • ") ?: return null
+        val duration = YouTube.parseClock(facts.last()) ?: return null
+        val art = r["thumbnail"].at("musicThumbnailRenderer", "thumbnail", "thumbnails").arr()?.lastOrNull().at("url").str() ?: return null
+        return VideoCandidate(r["playlistItemData"].at("videoId").str() ?: return null, columns[0], facts[0], duration, sized(art, 600), facts.getOrNull(facts.size - 2).orEmpty().takeIf { facts.size > 2 }.orEmpty())
+    }
+
+    /** The size is part of Google's picture addresses: "...=w120-h120-l90-rj". */
+    fun sized(url: String, side: Int) = url.replace(Regex("""=w\d+-h\d+"""), "=w$side-h$side")
+}
+
 object YouTube {
     const val MAX_CANDIDATES = 6
 
