@@ -1,0 +1,431 @@
+package app.lucy.ui
+
+import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.net.Uri
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import app.lucy.LucyApp
+import app.lucy.audio.AudioBus
+import app.lucy.audio.PlaybackService
+import app.lucy.audio.SleepTimer
+import app.lucy.core.Album
+import app.lucy.core.ArtColor
+import app.lucy.core.EqPreset
+import app.lucy.core.EqSettings
+import app.lucy.core.Lyrics
+import app.lucy.core.needsLiningUp
+import app.lucy.core.SongName
+import app.lucy.core.Track
+import app.lucy.core.TrackKind
+import app.lucy.core.VideoCandidate
+import app.lucy.core.isFull
+import app.lucy.core.parseVideoId
+import app.lucy.core.shuffleAround
+import app.lucy.data.Settings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class Tab(val label: String) { HOME("Home"), DISCOVER("Discover"), LIBRARY("Library"), EQ("EQ"), SYNC("Sync") }
+
+data class Now(
+    val track: Track? = null,
+    val mediaId: String? = null,
+    val clip: Boolean = false,
+    val video: Boolean = false,
+    val playing: Boolean = false,
+    val loading: Boolean = false,
+    /** Media ids, or plain track ids in video mode. */
+    val queue: List<String> = emptyList(),
+    val index: Int = -1,
+    val repeat: Int = Player.REPEAT_MODE_OFF,
+    val shuffled: Boolean = false,
+)
+
+sealed interface LyricState {
+    data object Idle : LyricState
+    data object Loading : LyricState
+    data object None : LyricState
+    data object Offline : LyricState
+    data class Ready(val lyrics: Lyrics) : LyricState
+}
+
+/** Joins the playback service, the YouTube player and the saved library into what the screens show. */
+class LucyModel(application: Application) : AndroidViewModel(application) {
+    val app = application as LucyApp
+    val library get() = app.library
+    val settings: StateFlow<Settings> get() = app.settings.state
+
+    val now = MutableStateFlow(Now())
+    val lyrics = MutableStateFlow<LyricState>(LyricState.Idle)
+    val accent = MutableStateFlow(ArtColor.FALLBACK)
+    val video = VideoPlayer(application) { onVideo(it) }
+
+    // Navigation. One phone, one hand, so the state is small.
+    var tab by mutableStateOf(Tab.HOME)
+    var detail by mutableStateOf<Detail?>(null)
+    var playerOpen by mutableStateOf(false)
+    var panel by mutableStateOf(Panel.ART)
+    var sheet by mutableStateOf<Sheet?>(null)
+    var search by mutableStateOf("")
+    var sharedLink by mutableStateOf<String?>(null)
+
+    private var controller: MediaController? = null
+    private var unshuffled: List<String>? = null
+    private var videoQueue: List<Track> = emptyList()
+    private var videoIndex = 0
+    private var lyricJob: Job? = null
+    private var videoJob: Job? = null
+    private val waiting = ArrayList<(MediaController) -> Unit>()
+
+    init {
+        val future = MediaController.Builder(application, SessionToken(application, ComponentName(application, PlaybackService::class.java))).buildAsync()
+        future.addListener({
+            runCatching { future.get() }.onSuccess { c ->
+                controller = c
+                c.addListener(object : Player.Listener {
+                    override fun onEvents(player: Player, events: Player.Events) = refresh()
+                })
+                if (c.mediaItemCount == 0) restore(c)
+                waiting.forEach { it(c) }
+                waiting.clear()
+                refresh()
+            }
+        }, application.mainExecutor)
+        viewModelScope.launch { app.library.store.state.collect { refresh() } }
+    }
+
+    private fun withPlayer(action: (MediaController) -> Unit) { controller?.let(action) ?: waiting.add(action) }
+
+    /** Last session's queue comes back paused, at 0:00. */
+    private fun restore(c: MediaController) {
+        val q = app.queue.value
+        val ids = q.mediaIds.filter { library.find(it.removePrefix(AudioBus.CLIP)) != null }
+        if (ids.isEmpty()) return
+        val at = q.mediaIds.getOrNull(q.index)?.let(ids::indexOf)?.coerceAtLeast(0) ?: 0
+        c.setMediaItems(ids.map(::item), at, 0)
+    }
+
+    private fun item(mediaId: String) = MediaItem.Builder().setMediaId(mediaId).build()
+
+    private fun refresh() {
+        if (now.value.video) return
+        val c = controller ?: return
+        val id = c.currentMediaItem?.mediaId
+        val track = id?.let { library.find(it.removePrefix(AudioBus.CLIP)) }
+        show(
+            Now(
+                track, id, id?.startsWith(AudioBus.CLIP) == true, false,
+                playing = c.playWhenReady && c.playbackState != Player.STATE_ENDED && c.playbackState != Player.STATE_IDLE,
+                loading = c.playbackState == Player.STATE_BUFFERING && c.playWhenReady,
+                queue = List(c.mediaItemCount) { c.getMediaItemAt(it).mediaId }, index = c.currentMediaItemIndex,
+                repeat = c.repeatMode, shuffled = unshuffled != null,
+            ),
+        )
+    }
+
+    private fun show(next: Now) {
+        val changed = next.mediaId != now.value.mediaId || next.video != now.value.video
+        val before = now.value.track
+        now.value = next
+        val track = next.track
+        if (track == null) { lyrics.value = LyricState.Idle; return }
+        if (changed) {
+            loadLyrics(track)
+            tint(track)
+            app.analyzer.want(track)
+            next.queue.getOrNull(next.index + 1)?.let(library::find)?.let(app.analyzer::want)
+        } else if (before?.coverFile != track.coverFile || before?.coverUrl != track.coverUrl) tint(track)
+    }
+
+    private fun tint(track: Track) = viewModelScope.launch {
+        val rgb = withContext(Dispatchers.IO) { Artwork.accent(app, library, track) }
+        if (now.value.track?.id == track.id) accent.value = rgb
+    }
+
+    fun loadLyrics(track: Track) {
+        lyricJob?.cancel()
+        lyrics.value = LyricState.Loading
+        lyricJob = viewModelScope.launch {
+            lyrics.value = try {
+                app.lyrics.find(track)?.let { LyricState.Ready(it) } ?: LyricState.None
+            } catch (_: java.io.IOException) {
+                LyricState.Offline
+            }
+        }
+    }
+
+    // ---- Playing ----
+
+    /**
+     * Plays [track] and queues the rest of [from] behind it. Songs Lucy can play in full go to her
+     * own engine; a song that only exists as a clip in the catalogue opens the YouTube player.
+     */
+    fun play(track: Track, from: List<Track> = listOf(track)) {
+        if (!track.isFull) return playVideo(track, from.filter { !it.isFull })
+        val list = from.filter { it.isFull }
+        library.remember(list)
+        start(list.map { it.id }, list.indexOfFirst { it.id == track.id })
+    }
+
+    fun shufflePlay(tracks: List<Track>) {
+        val list = tracks.filter { it.isFull }.shuffled()
+        if (list.isEmpty()) return
+        library.remember(list)
+        start(list.map { it.id }, 0)
+    }
+
+    /** The 30 second clip, through the EQ. */
+    fun playClip(track: Track) {
+        if (track.previewUrl == null) return
+        library.remember(listOf(track))
+        start(listOf(AudioBus.CLIP + track.id), 0)
+    }
+
+    private var starting: Job? = null
+
+    private fun start(ids: List<String>, index: Int) {
+        stopVideo()
+        unshuffled = null
+        starting?.cancel()
+        starting = viewModelScope.launch {
+            // Demo songs are drawn on first use: the tapped one first, the rest while it plays.
+            val first = index.coerceAtLeast(0)
+            val missing = ids.filter { it.startsWith("demo") && library.demoFile(it).length() == 0L }
+            if (ids[first] in missing) {
+                app.message("Making the demo song…")
+                withContext(Dispatchers.Default) { library.ensureDemo(ids[first]) }
+            }
+            val waiting = missing - ids[first]
+            val ready = ids - waiting.toSet()
+            withPlayer { c ->
+                // stop() drops every buffer of the previous song, and the position is always explicit: 0:00.
+                c.stop()
+                c.setMediaItems(ready.map(::item), ready.indexOf(ids[first]), 0L)
+                c.prepare()
+                c.play()
+            }
+            for (id in waiting) {
+                withContext(Dispatchers.Default) { library.ensureDemo(id) }
+                // Slot it in at its place, unless something else was started meanwhile.
+                withPlayer { c ->
+                    val queued = List(c.mediaItemCount) { c.getMediaItemAt(it).mediaId }
+                    if (id !in queued && queued.isNotEmpty() && ids.containsAll(queued)) c.addMediaItem(queued.count { ids.indexOf(it) < ids.indexOf(id) }, item(id))
+                }
+            }
+        }
+    }
+
+    fun toggle() {
+        if (now.value.video) return if (now.value.playing) video.pause() else if (video.state.value.status == VideoStatus.FAILED) openVideo() else video.play()
+        withPlayer { c ->
+            if (now.value.playing) c.pause() else {
+                val demo = c.currentMediaItem?.mediaId?.takeIf { it.startsWith("demo") && library.demoFile(it).length() == 0L }
+                viewModelScope.launch {
+                    if (demo != null) withContext(Dispatchers.Default) { library.ensureDemo(demo) }
+                    if (c.playbackState == Player.STATE_ENDED) c.seekTo(0, 0)
+                    c.prepare()
+                    c.play()
+                }
+            }
+        }
+    }
+
+    fun next() = if (now.value.video) videoStep(1) else withPlayer { it.seekToNextMediaItem() }
+
+    /** Back to the start first; to the previous song when already there. */
+    fun previous() = when {
+        position() > 3 -> seek(0.0)
+        now.value.video -> videoStep(-1)
+        else -> withPlayer { if (it.hasPreviousMediaItem()) it.seekToPreviousMediaItem() else it.seekTo(0) }
+    }
+
+    fun seek(seconds: Double) = if (now.value.video) video.seek(seconds) else withPlayer { it.seekTo((seconds * 1000).toLong()) }
+    fun position(): Double = if (now.value.video) video.position() else (controller?.currentPosition ?: 0) / 1000.0
+    fun duration(): Double = if (now.value.video) video.state.value.duration.takeIf { it > 0 } ?: now.value.track?.duration ?: 0.0
+    else controller?.duration?.takeIf { it != C.TIME_UNSET }?.let { it / 1000.0 } ?: if (now.value.clip) 30.0 else now.value.track?.duration ?: 0.0
+
+    fun cycleRepeat() = withPlayer {
+        it.repeatMode = when (it.repeatMode) { Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL; Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF }
+    }
+
+    fun toggleShuffle() = withPlayer { c ->
+        val ids = List(c.mediaItemCount) { c.getMediaItemAt(it).mediaId }
+        val current = c.currentMediaItemIndex
+        val saved = unshuffled
+        val order = if (saved == null) { unshuffled = ids; shuffleAround(ids, current) } else { unshuffled = null; saved.filter { it in ids } + ids.filter { it !in saved } }
+        // The playing song stays in place, so the sound never stops.
+        val at = order.indexOf(ids[current])
+        c.removeMediaItems(current + 1, ids.size)
+        c.removeMediaItems(0, current)
+        c.addMediaItems(0, order.take(at).map(::item))
+        c.addMediaItems(order.drop(at + 1).map(::item))
+        refresh()
+    }
+
+    fun playAt(index: Int) = if (now.value.video) { videoIndex = index; openVideo() } else withPlayer { it.seekTo(index, 0); it.prepare(); it.play() }
+    fun moveInQueue(from: Int, to: Int) = withPlayer { it.moveMediaItem(from, to) }
+    fun removeFromQueue(index: Int) = withPlayer { it.removeMediaItem(index) }
+
+    fun enqueue(tracks: List<Track>, next: Boolean) {
+        val list = tracks.filter { it.isFull }
+        if (list.isEmpty()) return app.message("Only full songs can be queued. Play this one with YouTube.")
+        library.remember(list)
+        if (now.value.video || now.value.track == null) return play(list[0], list)
+        viewModelScope.launch {
+            withContext(Dispatchers.Default) { list.filter { it.kind == TrackKind.DEMO }.forEach { library.ensureDemo(it.id) } }
+            withPlayer { c -> if (next) c.addMediaItems(c.currentMediaItemIndex + 1, list.map { item(it.id) }) else c.addMediaItems(list.map { item(it.id) }) }
+            app.message(if (next) "Plays next" else "Added to the queue")
+        }
+    }
+
+    // ---- YouTube ----
+
+    fun playVideo(track: Track, from: List<Track> = listOf(track)) {
+        library.remember(from)
+        videoQueue = from.ifEmpty { listOf(track) }
+        videoIndex = videoQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        openVideo()
+        playerOpen = true
+    }
+
+    private fun openVideo() {
+        controller?.pause()
+        val track = videoQueue.getOrNull(videoIndex) ?: return
+        video.finding()
+        show(Now(track, "yt:${track.id}", video = true, loading = true, queue = videoQueue.map { it.id }, index = videoIndex))
+        videoJob?.cancel()
+        videoJob = viewModelScope.launch {
+            try {
+                // A song that came from YouTube plays that very video; other uploads only stand in if it may not be embedded.
+                val known = track.pageUrl?.let(::parseVideoId)?.let { VideoCandidate(it, track.title, track.artist, track.duration.toInt()) }
+                val others = try { app.catalog.videos(SongName(track.artist, track.title), track.duration) } catch (e: java.io.IOException) { if (known == null) throw e else emptyList() }
+                video.load(listOfNotNull(known) + others.filter { it.videoId != known?.videoId })
+            } catch (e: java.io.IOException) {
+                video.failed(if (e is java.net.UnknownHostException || e is java.net.ConnectException) "You're offline. YouTube needs a connection." else e.message ?: "YouTube did not answer")
+            }
+        }
+    }
+
+    private fun videoStep(by: Int) {
+        if (videoIndex + by !in videoQueue.indices) return if (by < 0) video.seek(0.0) else video.pause()
+        videoIndex += by
+        openVideo()
+    }
+
+    fun stopVideo() {
+        if (!now.value.video) return
+        videoJob?.cancel()
+        video.stop()
+        now.value = Now()
+        refresh()
+    }
+
+    private fun onVideo(s: VideoState) {
+        if (!now.value.video) return
+        if (s.status == VideoStatus.ENDED) return videoStep(1)
+        now.value = now.value.copy(playing = s.status == VideoStatus.PLAYING, loading = s.status == VideoStatus.FINDING || s.status == VideoStatus.BUFFERING)
+    }
+
+    fun openInYouTubeMusic(track: Track) = view("https://music.youtube.com/search?q=${Uri.encode("${track.artist} ${track.title}")}")
+    fun view(url: String) {
+        runCatching { app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { app.message("No app on this phone can open that link") }
+    }
+
+    // ---- Lyrics ----
+
+    private fun timingId(n: Now) = if (n.video) n.track!!.id else n.mediaId!!
+    fun lyricTime(position: Double): Double = now.value.let { if (it.track == null) 0.0 else app.timing(timingId(it)).lyricTime(position) }
+
+    /** True until someone has tapped the line they hear: for a clip, and for a file of another length than the lyrics were made for. */
+    fun needsTap(n: Now, l: Lyrics, s: Settings): Boolean {
+        val track = n.track ?: return false
+        return if (n.clip) track.id !in s.clipStarts else !n.video && l.needsLiningUp(track.duration) && track.id !in s.nudges
+    }
+
+    /** Makes a line the current one, wherever the song is now. */
+    fun lineUp(time: Double) {
+        val n = now.value
+        val track = n.track ?: return
+        if (n.clip) return tapLine(time)
+        // Zero would mean that nothing was lined up.
+        val ms = app.timing(timingId(n)).nudgeFor(time, position()).coerceIn(-MAX_NUDGE, MAX_NUDGE).let { if (it == 0) 1 else it }
+        app.settings.update { it.copy(nudges = it.nudges + (track.id to ms)) }
+    }
+
+    /** In a clip the tapped line becomes the current one; anywhere else playback jumps to it. */
+    fun tapLine(time: Double) {
+        val n = now.value
+        val track = n.track ?: return
+        val shown = (lyrics.value as? LyricState.Ready)?.lyrics
+        if (!n.clip && shown != null && needsTap(n, shown, app.settings.value)) return lineUp(time)
+        if (n.clip) app.settings.update { it.copy(clipStarts = it.clipStarts + (track.id to app.timing(n.mediaId!!).aligned(time, position()).clipStart)) }
+        else seek(app.timing(timingId(n)).seekFor(time))
+    }
+
+    fun nudge(track: Track, by: Int?) = app.settings.update {
+        val v = if (by == null) 0 else ((it.nudges[track.id] ?: 0) + by).coerceIn(-MAX_NUDGE, MAX_NUDGE)
+        it.copy(nudges = if (v == 0) it.nudges - track.id else it.nudges + (track.id to v))
+    }
+
+    // ---- Sound ----
+
+    fun setEq(eq: EqSettings) = app.settings.update { s -> s.withProfile { it.copy(eq = eq) } }
+    fun usePreset(id: String) = app.settings.update { s -> s.withProfile { it.copy(presetId = id, eq = null) } }
+    fun savePreset(name: String) = app.settings.update { s ->
+        val p = EqPreset("own-${System.currentTimeMillis()}", name.trim().ifEmpty { "My preset" }, s.eq, custom = true)
+        s.copy(customPresets = s.customPresets + p).withProfile { it.copy(presetId = p.id, eq = null) }
+    }
+    fun deletePreset(id: String) = app.settings.update { s ->
+        val eq = s.preset(id).eq
+        s.copy(customPresets = s.customPresets.filter { it.id != id }, profiles = s.profiles.map { if (it.presetId == id) it.copy(presetId = "flat", eq = it.eq ?: eq) else it })
+    }
+
+    fun sleepIn(minutes: Int?) { app.bus.sleep.value = minutes?.let { SleepTimer(SystemClock.elapsedRealtime() + it * 60_000L, false) } }
+    fun sleepAtEnd() { app.bus.sleep.value = SleepTimer(null, true) }
+
+    fun open(album: Album) { detail = Detail.OfAlbum(album.key) }
+
+    override fun onCleared() {
+        video.release()
+        controller?.release()
+    }
+}
+
+sealed interface Detail {
+    data class OfAlbum(val key: String) : Detail
+    data class OfPlaylist(val id: String) : Detail
+    data class Smart(val kind: app.lucy.core.LibraryFilter) : Detail
+}
+
+/** Ten minutes, in milliseconds: enough for any intro. */
+private const val MAX_NUDGE = 600_000
+
+enum class Panel { ART, LYRICS, QUEUE }
+
+sealed interface Sheet {
+    data class TrackMenu(val track: Track, val playlistId: String? = null) : Sheet
+    data class AddTo(val tracks: List<Track>) : Sheet
+    data class Covers(val track: Track) : Sheet
+    data class Names(val track: Track) : Sheet
+    data object Devices : Sheet
+    data object Sleep : Sheet
+    data object LockScreen : Sheet
+    data object AddMusic : Sheet
+    data object Removed : Sheet
+}
