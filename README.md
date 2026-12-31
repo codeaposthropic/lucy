@@ -3,6 +3,7 @@
 A free music player for Android. No ads, no tracking, and no account needed. Connecting YouTube is optional.
 
 - Plays FLAC, ALAC, WAV, AIFF, MP3, AAC, OGG and Opus from the phone, offline
+- New songs on the phone are added by themselves, also with Lucy closed. Ringtones, voice notes and songs you removed stay out
 - Letters down the side of the song list: slide along them to jump, with Hindi and other scripts after Z
 - Songs that are in the library twice, with the same title, artist and sound, are removed by themselves. The better file stays, and the other goes to the phone's trash
 - 10-band EQ with bass and air shelves, true-peak limiter, ReplayGain, crossfade and gapless albums
