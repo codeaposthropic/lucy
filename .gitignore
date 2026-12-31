@@ -6,3 +6,4 @@ local.properties
 signing.properties
 .kotlin
 .idea
+*.exe

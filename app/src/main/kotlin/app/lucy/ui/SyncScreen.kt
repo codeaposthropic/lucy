@@ -102,6 +102,7 @@ fun SyncScreen(padding: PaddingValues) {
     LazyColumn(contentPadding = padding, modifier = Modifier.fillMaxSize()) {
         item {
             Label("Sync", Type.hero, modifier = Modifier.padding(start = 20.dp, top = 14.dp))
+            YourPc()
             Connections()
             SectionTitle("YouTube links")
             Label("Paste YouTube links, or share one to Lucy. She cleans the title, finds the song in your library and remembers it even if the video disappears.", Type.body, Ink.soft, Modifier.padding(horizontal = 20.dp).padding(bottom = 14.dp), lines = 5)

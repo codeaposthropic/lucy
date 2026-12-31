@@ -113,7 +113,7 @@ private fun SpotifyCard() {
 }
 
 @Composable
-private fun ServiceCard(name: String, on: Boolean, status: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun ServiceCard(name: String, on: Boolean, status: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Ink.surface).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Label(name, Type.title, modifier = Modifier.weight(1f))
@@ -125,7 +125,7 @@ private fun ServiceCard(name: String, on: Boolean, status: String, content: @Com
 }
 
 @Composable
-private fun Buttons(content: @Composable () -> Unit) =
+internal fun Buttons(content: @Composable () -> Unit) =
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
 
 private fun copy(context: Context, text: String) =

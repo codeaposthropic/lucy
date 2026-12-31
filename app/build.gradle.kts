@@ -18,8 +18,8 @@ android {
         applicationId = "app.lucy"
         minSdk = 26
         targetSdk = 36
-        versionCode = System.getenv("LUCY_BUILD")?.toIntOrNull() ?: 13
-        versionName = "1.11"
+        versionCode = System.getenv("LUCY_BUILD")?.toIntOrNull() ?: 14
+        versionName = "1.12"
     }
     signingConfigs {
         if (signing != null) create("own") {
@@ -60,6 +60,7 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("com.google.android.gms:play-services-auth:22.0.0")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
 }

@@ -8,4 +8,4 @@ dependencies {
     api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     testImplementation(kotlin("test"))
 }
-tasks.test { useJUnitPlatform(); systemProperty("fixtures", System.getProperty("fixtures") ?: ""); testLogging { events("failed", "skipped"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL; showStandardStreams = true } }
+tasks.test { useJUnitPlatform(); systemProperty("fixtures", System.getProperty("fixtures") ?: ""); systemProperty("pc", System.getProperty("pc") ?: ""); testLogging { events("failed", "skipped"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL; showStandardStreams = true } }

@@ -186,7 +186,15 @@ class Importer(private val context: Context, private val library: Library, priva
         }
     }
 
-    private class Refused(message: String) : Exception(message)
+    class Refused(message: String) : Exception(message)
+
+    /** Checks and reads a song that Lucy fetched from the PC. Its words and picture came as files of their own. */
+    fun fromPc(id: String, uri: Uri, name: String, size: Long, folder: String, words: File?, picture: File?): Track {
+        fun item(f: File) = Item(Uri.fromFile(f), f.name, f.length(), folder, f.name)
+        val path = "$folder/$name"
+        val found = Found(null, emptyList(), listOfNotNull(words?.let { path.substringBeforeLast('.').lowercase() to item(it) }).toMap(), listOfNotNull(picture?.let { folder to item(it) }).toMap())
+        return read(id, Item(uri, name, size, folder, path), found)
+    }
 
     private fun readable(uri: String?) = uri != null && runCatching { context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")!!.close() }.isSuccess
 
