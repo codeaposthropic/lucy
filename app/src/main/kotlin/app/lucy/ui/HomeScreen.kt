@@ -115,7 +115,7 @@ fun ImportCard(modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Ink.surface).padding(start = 16.dp, top = 6.dp, end = 4.dp, bottom = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Label(if (p.running) "Importing music" else if (p.total == 0) "No music found there" else if (p.added > 0) "Added ${p.added} ${if (p.added == 1) "song" else "songs"}" else "Nothing new", Type.row)
+                Label(if (p.running) (if (p.automatic) "Adding new songs" else "Importing music") else if (p.total == 0) "No music found there" else if (p.added > 0) "Added ${p.added} ${if (p.added == 1) "song" else "songs"}" else "Nothing new", Type.row)
                 if (p.running) Label(p.current, Type.small, Ink.faint)
             }
             if (p.running) Label("${p.done}/${p.total}", Type.mono, Ink.soft)
