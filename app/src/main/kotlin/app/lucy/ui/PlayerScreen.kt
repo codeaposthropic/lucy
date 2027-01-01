@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
+import androidx.compose.ui.graphics.lerp
 import app.lucy.R
 import app.lucy.audio.AudioBus
 import app.lucy.core.Lyrics
@@ -99,7 +100,7 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
 private fun MiniLine(track: Track) {
     val line = currentLine()
     AnimatedContent(line.ifEmpty { track.artist }, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "mini") {
-        Label(it, Type.small, if (line.isNotEmpty() && it == line) accent else Ink.soft)
+        Label(it, Type.small, if (line.isNotEmpty() && it == line) sung else Ink.soft)
     }
 }
 
@@ -170,7 +171,7 @@ private fun Header(now: Now, docked: Boolean) {
             for ((p, name) in listOf(Panel.ART to if (now.video) "Video" else "Cover", Panel.LYRICS to "Lyrics", Panel.QUEUE to "Queue")) {
                 if (now.video && p == Panel.ART) continue
                 val on = model.panel == p || now.video && p == Panel.LYRICS && model.panel == Panel.ART
-                val color by animateColorAsState(if (on) Ink.text else Ink.faint, label = "tab")
+                val color by animateColorAsState(if (on) Ink.text else Ink.soft, label = "tab")
                 Box(Modifier.height(48.dp).softClick { model.panel = p }.padding(horizontal = 13.dp), contentAlignment = Alignment.Center) { Label(name, Type.row, color) }
             }
         }
@@ -183,8 +184,8 @@ private fun Header(now: Now, docked: Boolean) {
 private fun LivePair(modifier: Modifier) {
     val model = LocalModel.current
     Column(modifier.fillMaxWidth().quietClick("Open lyrics") { model.panel = Panel.LYRICS }) {
-        Label(currentLine(), Type.row, accent)
-        Label(currentLine(1), Type.body, Ink.faint, Modifier.padding(top = 3.dp))
+        Label(currentLine(), Type.row, sung)
+        Label(currentLine(1), Type.body, Ink.soft, Modifier.padding(top = 3.dp))
     }
 }
 
@@ -260,7 +261,7 @@ private fun VideoSlot(modifier: Modifier) {
         val c = state.candidates.getOrNull(state.index)
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Label(
-                state.error ?: if (c == null) "Finding the full song on YouTube" else "${c.channel}  ·  ${c.title}", Type.small, if (state.error != null) accent else Ink.faint,
+                state.error ?: if (c == null) "Finding the full song on YouTube" else "${c.channel}  ·  ${c.title}", Type.small, if (state.error != null) accent else Ink.soft,
                 Modifier.weight(1f), lines = 2,
             )
             if (state.candidates.size > 1) Box(Modifier.height(48.dp).softClick { model.video.choose((state.index + 1) % state.candidates.size) }.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
@@ -300,21 +301,23 @@ private fun LyricsPanel(track: Track, now: Now) {
 private fun SyncBar(track: Track, now: Now, lyrics: Lyrics) {
     val model = LocalModel.current
     val settings by model.settings.collectAsState()
-    val nudge = settings.nudges[track.id] ?: 0
+    val shown by model.video.state.collectAsState()
+    val key = remember(now, shown) { model.timingKey(now) }
+    val nudge = settings.nudges[key] ?: 0
     val tap = !now.clip && model.needsTap(now, lyrics, settings)
     Row(Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Label(
             when {
                 now.clip && track.id !in settings.clipStarts -> "30s clip. Tap the line you hear."
                 now.clip -> "30s clip, aligned"
-                tap -> "Your file and these lyrics differ in length. Tap the line you hear."
+                tap -> if (now.video) "This video and these lyrics differ in length. Tap the line you hear." else "Your file and these lyrics differ in length. Tap the line you hear."
                 nudge == 0 -> "Out of step? Hold the line you hear."
                 else -> "Lyrics ${shift(abs(nudge))} ${if (nudge > 0) "sooner" else "later"}"
             },
-            Type.small, Ink.faint, Modifier.weight(1f), lines = 2,
+            Type.small, Ink.soft, Modifier.weight(1f), lines = 2,
         )
         if (!tap) for ((label, by) in listOf("-250" to -250, "0" to null, "+250" to 250)) {
-            Box(Modifier.padding(start = 6.dp).height(40.dp).widthIn(min = 46.dp).clip(RoundedCornerShape(9.dp)).background(Ink.raised).clickable(role = Role.Button, onClickLabel = if (by == null) "Reset lyric timing" else "$label milliseconds") { model.nudge(track, by) }.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.padding(start = 6.dp).height(40.dp).widthIn(min = 46.dp).clip(RoundedCornerShape(9.dp)).background(Ink.raised).clickable(role = Role.Button, onClickLabel = if (by == null) "Reset lyric timing" else "$label milliseconds") { model.nudge(key, by) }.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
                 Label(label, Type.mono, Ink.text)
             }
         }
@@ -346,7 +349,7 @@ private fun LyricLines(lyrics: Lyrics, now: Now) {
         itemsIndexed(lyrics.lines) { i, line ->
             val on = i == active
             val color by animateColorAsState(
-                when { !lyrics.synced || !aligned -> Ink.text; on -> accent; abs(i - active) <= 1 -> Ink.soft; else -> Ink.faint.copy(alpha = 0.7f) }, tween(200), label = "line",
+                when { !lyrics.synced || !aligned -> Ink.text; on -> sung; abs(i - active) <= 1 -> Ink.soft; else -> lerp(Ink.soft, Ink.faint, 0.5f) }, tween(200), label = "line",
             )
             val scale by animateFloatAsState(if (on) 1f else 0.94f, tween(220), label = "scale")
             Column(
@@ -356,7 +359,7 @@ private fun LyricLines(lyrics: Lyrics, now: Now) {
                     .padding(horizontal = 26.dp, vertical = if (lyrics.synced) 9.dp else 3.dp),
             ) {
                 androidx.compose.material3.Text(texts[i].ifEmpty { if (lyrics.synced) "♪" else "" }, color = color, style = if (lyrics.synced) Type.lyric else Type.row, overflow = TextOverflow.Visible)
-                translation[line.text.trim()]?.let { androidx.compose.material3.Text(it, Modifier.padding(top = 2.dp), color = if (on) Ink.soft else Ink.faint, style = if (lyrics.synced) Type.row else Type.small) }
+                translation[line.text.trim()]?.let { androidx.compose.material3.Text(it, Modifier.padding(top = 2.dp), color = Ink.soft, style = if (lyrics.synced) Type.row else Type.small) }
             }
         }
     }

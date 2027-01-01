@@ -262,7 +262,7 @@ private fun LockScreenPreview() {
     val track = now.track
     androidx.activity.compose.BackHandler { model.sheet = null }
     Box(Modifier.fillMaxSize().background(Ink.base).quietClick("Lock screen preview") {}) {
-        Backdrop(track, Modifier.fillMaxSize(), 0.75f)
+        Backdrop(track, Modifier.fillMaxSize())
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { IconAction(R.drawable.ic_x, "Close preview", Ink.soft) { model.sheet = null } }
             Label(clock.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.current.platformLocale)), Type.row, Ink.soft)
@@ -270,7 +270,7 @@ private fun LockScreenPreview() {
             Spacer(Modifier.weight(1f))
             for (o in -1..1) {
                 val line = currentLine(o)
-                androidx.compose.material3.Text(line, style = if (o == 0) Type.lyric else Type.row, color = if (o == 0) accent else Ink.soft, textAlign = TextAlign.Center, minLines = if (o == 0) 2 else 1, maxLines = 3, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).quietClick("Line") {})
+                androidx.compose.material3.Text(line, style = if (o == 0) Type.lyric else Type.row, color = if (o == 0) sung else Ink.soft, textAlign = TextAlign.Center, minLines = if (o == 0) 2 else 1, maxLines = 3, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).quietClick("Line") {})
             }
             Spacer(Modifier.weight(1f))
             if (track == null) Label("Play a song to see it here.", Type.body, Ink.soft, Modifier.padding(bottom = 60.dp))

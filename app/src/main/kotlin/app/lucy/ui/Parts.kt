@@ -169,7 +169,7 @@ fun Field(value: String, hint: String, modifier: Modifier = Modifier, @DrawableR
 
 /** One song. Tap plays it in the context of its list, long press or the dots open its menu. */
 @Composable
-fun TrackRow(track: Track, playing: Boolean, modifier: Modifier = Modifier, number: Int? = null, playlistId: String? = null, extra: @Composable RowScope.() -> Unit = {}, onPlay: () -> Unit) {
+fun TrackRow(track: Track, playing: Boolean, modifier: Modifier = Modifier, number: Int? = null, playlistId: String? = null, extra: @Composable RowScope.() -> Unit = {}, background: Boolean = false, onPlay: () -> Unit) {
     val model = LocalModel.current
     val menu = { model.sheet = Sheet.TrackMenu(track, playlistId) }
     val picked = if (model.tab == Tab.LIBRARY && !model.playerOpen) model.picked else null
@@ -188,6 +188,7 @@ fun TrackRow(track: Track, playing: Boolean, modifier: Modifier = Modifier, numb
                 Label(track.artist, Type.small, Ink.soft, Modifier.weight(1f, fill = false))
                 Label(if (track.isMissing) "  Not on this phone" else if (track.isFull && track.kind != TrackKind.REMOTE) "  ${quality(track)}" else "  ${formatTime(track.duration)}", Type.mono, Ink.faint)
             }
+            if (background) Label("Plays in background", Type.small, accent, Modifier.padding(top = 2.dp))
         }
         if (picked != null) { Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Glyph(if (on) R.drawable.ic_circle_check else R.drawable.ic_circle, if (on) accent else Ink.faint) }; return@Row }
         extra()

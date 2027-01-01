@@ -94,12 +94,14 @@ fun DiscoverScreen(padding: PaddingValues) {
     val searching = term.isNotEmpty()
     val settings by model.settings.collectAsState()
     val only = settings.onlyDownloads
+    // YouTube has to stay on the screen, so its songs step aside for either filter.
+    val some = only || settings.onlyBackground
     // The free catalogues answer a search with anything that sounds a little like it, so only real matches stay.
     fun List<Track>.matching() = if (searching) filter { names(term, it) } else this
     val free = rememberLoad(term, genre, only, retry = retry) { (if (only) model.app.catalog.freeToKeep(term.ifEmpty { null }, genre.first) else if (searching) model.app.catalog.freeSearch(term) else model.app.catalog.freeTrending(genre.first)).matching() }
     val archive = rememberLoad(term, genre, "ia", retry = retry) { (if (searching) model.app.catalog.archive(term, null) else model.app.catalog.archive(null, genre.first?.let { SUBJECTS[it] ?: it.lowercase() })).matching() }
-    val found = if (searching && !only) rememberLoad(term, "f", retry = retry) { model.app.catalog.find(term) } else null
-    val explore = !searching && !only
+    val found = if (searching && !some) rememberLoad(term, "f", retry = retry) { model.app.catalog.find(term) } else null
+    val explore = !searching && !some
     val fresh = if (explore) rememberExplore(retry) else null
 
     // Everything above stays, so going back from a page finds the search as it was.
@@ -108,7 +110,9 @@ fun DiscoverScreen(padding: PaddingValues) {
         item {
             Label("Discover", Type.hero, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 14.dp))
             Field(model.search, "Artist, song, label or channel", Modifier.padding(horizontal = 20.dp), R.drawable.ic_search, onSubmit = { term = model.search.trim() }) { model.search = it }
-            Choices(listOf(false, true), only, { if (it) "Can be downloaded" else "All songs" }, Modifier.padding(top = 12.dp)) { on -> model.app.settings.update { it.copy(onlyDownloads = on) } }
+            Choices(listOf("All songs", "Plays in background", "Can be downloaded"), if (only) "Can be downloaded" else if (some) "Plays in background" else "All songs", { it }, Modifier.padding(top = 12.dp)) { on ->
+                model.app.settings.update { it.copy(onlyDownloads = on == "Can be downloaded", onlyBackground = on == "Plays in background") }
+            }
         }
         if (found != null) results(found, term, now.track?.id, model) { retry++ }
         if (fresh != null) {
@@ -120,25 +124,25 @@ fun DiscoverScreen(padding: PaddingValues) {
             items(MOODS, key = { it.first }) { (name, query) -> MoodShelf(name, query, retry) }
         }
         // In a search for everything these are extras. They only show up when they have the song.
-        val extra = searching && !only
+        val extra = searching && !some
         if (!extra || (free as? Load.Done)?.value?.isNotEmpty() == true) {
-            item { SectionTitle(if (searching || only) "Free full songs" else "Free full songs, trending", note = if (only) "From Audius, only where the artist allows downloads. The arrow saves a song for offline." else "From Audius. They play with your EQ, in the background and over games. The arrow downloads a song to your library.") }
+            item { SectionTitle(if (searching || some) "Free full songs" else "Free full songs, trending", note = if (only) "From Audius, only where the artist allows downloads. The arrow saves a song for offline." else "From Audius. They play with your EQ, in the background and over games. The arrow downloads a song to your library.") }
             if (!searching) item { Choices(GENRES, genre, { it.second }, Modifier.padding(bottom = 8.dp)) { genre = it } }
-            tracks(free, "No Audius song here can be downloaded.", { retry++ }) { t, all ->
-                TrackRow(t, now.track?.id == t.id, extra = { OfflineButton(t) }) { model.play(t, all) }
+            tracks(free, if (only) "No Audius song here can be downloaded." else "Audius has no song like that.", { retry++ }) { t, all ->
+                TrackRow(t, now.track?.id == t.id, extra = { OfflineButton(t) }, background = true) { model.play(t, all) }
             }
         }
         // Most known songs can't be downloaded, so with this filter a search for one comes up empty.
-        if (searching && only) item {
+        if (searching && some) item {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Label("Only songs that can be downloaded are shown, and most well-known songs can't be.", Type.body, Ink.soft, lines = 3)
-                QuietButton("Search all songs", R.drawable.ic_search) { model.app.settings.update { it.copy(onlyDownloads = false) } }
+                Label(if (only) "Only songs that can be downloaded are shown, and most well-known songs can't be." else "Only songs that play in the background are shown. Most well-known songs are on YouTube, which has to stay on the screen.", Type.body, Ink.soft, lines = 3)
+                QuietButton("Search all songs", R.drawable.ic_search) { model.app.settings.update { it.copy(onlyDownloads = false, onlyBackground = false) } }
             }
         }
         if (!extra || (archive as? Load.Done)?.value?.isNotEmpty() == true) {
             item { SectionTitle("Free albums to keep", note = "From the Internet Archive. Every song here can be downloaded and plays offline.") }
             tracks(archive, "Nothing in the Internet Archive matches that.", { retry++ }) { t, all ->
-                TrackRow(t, now.track?.id == t.id, extra = { OfflineButton(t) }) { model.play(t, all) }
+                TrackRow(t, now.track?.id == t.id, extra = { OfflineButton(t) }, background = true) { model.play(t, all) }
             }
         }
     }

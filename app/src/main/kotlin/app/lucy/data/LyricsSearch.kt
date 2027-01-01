@@ -12,6 +12,9 @@ import app.lucy.core.findSong
 import app.lucy.core.isUrdu
 import app.lucy.core.net.LrcLib
 import app.lucy.core.net.YouTubeMusic
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -79,7 +82,14 @@ class LyricsSearch(
         return Result(best, trouble == null)
     }
 
-    private suspend fun youTube(song: VideoCandidate): Lyrics? {
+    /**
+     * The lyrics of one particular video, timed to that video. An official one often starts with a scene or an
+     * intro, twenty seconds and more, and the song's own times would run ahead of it by just as much.
+     */
+    suspend fun ofVideo(videoId: String, length: Double): Lyrics? = youTube(VideoCandidate(videoId, "", "", length.toInt()), waiting = true)
+
+    /** @param waiting somebody is listening right now, so a hunt may ask several at once and need not queue */
+    private suspend fun youTube(song: VideoCandidate, waiting: Boolean = false): Lyrics? {
         val page = YouTubeMusic.parseLyricsPage(get(YouTubeMusic.NEXT, YouTubeMusic.songRequest(song.videoId))) ?: return null
         suspend fun ask(visitor: String?) = get(YouTubeMusic.BROWSE, YouTubeMusic.lyricsRequest(page, visitor))
         fun read(body: String) = YouTubeMusic.parseLyrics(body, song.duration.toDouble())
@@ -90,6 +100,7 @@ class LyricsSearch(
             if (++bare >= 10) remember(null)
             return first
         }
+        if (waiting) return eagerHunt(::read) { ask(null) } ?: first
         // Only some visitors, about one in twelve, are given the times of music videos. Try a few, and stay the one that gets them.
         // Songs are looked up a few at once, but one hunt serves them all.
         hunt.withLock {
@@ -101,6 +112,15 @@ class LyricsSearch(
             }
         }
         return first
+    }
+
+    private suspend fun eagerHunt(read: (String) -> Lyrics?, ask: suspend () -> String): Lyrics? {
+        repeat(EAGER_ROUNDS) {
+            val bodies = coroutineScope { List(EAGER_AT_ONCE) { async { try { ask() } catch (_: IOException) { null } } }.awaitAll() }
+            if (bodies.all { it == null }) return null
+            for (body in bodies) if (body != null) read(body)?.takeIf { it.synced }?.let { remember(YouTubeMusic.parseVisitor(body)); return it }
+        }
+        return null
     }
 
     private fun remember(name: String?) {
@@ -135,5 +155,7 @@ class LyricsSearch(
         const val CLOSE = 1.0
         const val MAX_HUNTS = 3
         const val TRIES = 12
+        const val EAGER_ROUNDS = 8
+        const val EAGER_AT_ONCE = 4
     }
 }

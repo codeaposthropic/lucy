@@ -59,6 +59,20 @@ object ArtColor {
         return out
     }
 
+    /**
+     * A cover's colour as a quiet background to read on. The hue stays, and the lightness goes as low, or on a light
+     * page as high, as grey text needs. White, yellow and black covers all end up equally easy on the eyes.
+     */
+    fun backdrop(rgb: Int, light: Boolean): Int {
+        val (h, s, l0) = toHsl(rgb)
+        val sat = s.coerceAtMost(0.5)
+        var l = l0
+        var out = fromHsl(h, sat, l)
+        if (light) while (luminance(out) < 0.78 && l < 1) { l += 0.01; out = fromHsl(h, sat, l.coerceAtMost(1.0)) }
+        else while (luminance(out) > 0.035 && l > 0) { l -= 0.01; out = fromHsl(h, sat, l.coerceAtLeast(0.0)) }
+        return out
+    }
+
     /** Text colour for use on top of [rgb]. */
     fun inkOn(rgb: Int) = if (contrast(rgb, BASE) >= contrast(rgb, 0xFFFFFF)) BASE else 0xFFFFFF
 

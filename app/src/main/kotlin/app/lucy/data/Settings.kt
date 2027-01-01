@@ -35,6 +35,8 @@ data class Settings(
     val coversOnMobile: Boolean = false,
     /** Discover shows only songs that can be saved for offline. */
     val onlyDownloads: Boolean = false,
+    /** Discover shows only songs that play on with the screen off. */
+    val onlyBackground: Boolean = false,
     /** Fetch lyrics ahead of time for the songs on this phone. */
     val autoLyrics: Boolean = true,
     /** Take a song out when it is in the library twice. */
@@ -48,6 +50,8 @@ data class Settings(
     /** Go on with similar songs when the queue ends. */
     val autoplay: Boolean = true,
     val speed: Float = 1f,
+    /** The floating YouTube window is at its larger size. */
+    val largeVideo: Boolean = false,
     /** In semitones. */
     val pitch: Float = 0f,
     /** Join songs on the beat during a crossfade. */

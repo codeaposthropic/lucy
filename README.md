@@ -22,6 +22,8 @@ A free music player for Android. No ads, no tracking, and no account needed. Con
 - New artists close to the ones in your library, and new songs from labels and channels that present them
 - Discover: full songs from Audius that play in the background and can be downloaded when the artist allows it
 - Free Creative Commons albums from the Internet Archive's netlabels, all downloadable, and a filter that shows only songs that can be kept
+- A filter in Discover for songs that play on with the screen off
+- A YouTube video window you can drag anywhere, in two sizes and full screen
 - For you: new songs based on your YouTube likes, the latest music from channels you follow, and your liked songs ([set-up](docs/google-sign-in.md)). Likes and dislikes from Spotify can shape it too ([how](docs/spotify.md))
 - Album covers from YouTube Music (or the video's picture) for the songs on the phone, found by title, artist and length and kept offline
 - YouTube songs in the official player with synced lyrics. Its rules apply: the video stays visible, playback pauses with the screen off, and the sound does not go through the EQ

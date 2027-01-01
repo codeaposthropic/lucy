@@ -41,6 +41,21 @@ class LyricsRepo(
         turns.getOrPut(track.id) { Mutex() }.withLock { memory[track.id]?.takeIf { track.id !in unsure }?.let { LyricsSearch.Result(it, true) } ?: fresh(track) }
     }
 
+    private val videos = ConcurrentHashMap<String, Lyrics>()
+
+    /**
+     * Lyrics for [track] while it plays as a YouTube video that lasts [length] seconds. The song's own times only
+     * serve for an upload of the same length; any other result says how long its recording was, so it can be lined up.
+     */
+    suspend fun forVideo(track: Track, videoId: String, length: Double): Lyrics? = withContext(Dispatchers.IO) {
+        videos[videoId]?.let { return@withContext it }
+        val own = try { search.ofVideo(videoId, length) } catch (_: IOException) { null } catch (_: IllegalArgumentException) { null }
+        // Made for this very video, whatever length anybody gives for it.
+        if (own?.synced == true) return@withContext own.copy(duration = null).readable().also { videos[videoId] = it }
+        val song = if (length <= 0 || abs(track.duration - length) <= 1) find(track) else search.find(track.copy(duration = length)).lyrics?.readable()
+        song ?: own?.readable()
+    }
+
     private suspend fun fresh(track: Track): LyricsSearch.Result {
         val r = load(track)
         val lyrics = r.lyrics?.readable()?.also { memory[track.id] = it }
@@ -54,7 +69,7 @@ class LyricsRepo(
         val file = File(folder, "${track.id}.lrc")
         val text = if (file.exists()) file.readText() else null
         val saved = text?.let(::parseSavedLrc)
-        // Before 1.9 Lucy did not know that videos have lyrics of their own.
+        // Before 1.9 Lucy did not know that videos have lyrics of their own, and until 1.13 she often missed them.
         val doubtful = saved?.duration != null && track.duration > 0 && abs(saved.duration!! - track.duration) > 1 && STAMP !in text!!
         // The words are only turned into other letters for showing, so this looks at how they came.
         val urdu = saved != null && saved.source != SAVED && saved.isUrdu && STAMP !in text!!
@@ -86,7 +101,7 @@ class LyricsRepo(
     }
 
     private companion object {
-        const val STAMP = "[lucysearch:2]"
+        const val STAMP = "[lucysearch:3]"
     }
 
     fun import(id: String, text: String): Boolean {

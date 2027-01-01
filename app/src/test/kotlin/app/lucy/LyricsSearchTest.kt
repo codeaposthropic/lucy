@@ -3,6 +3,7 @@ package app.lucy
 import app.lucy.core.Track
 import app.lucy.core.TrackKind
 import app.lucy.core.VideoCandidate
+import app.lucy.core.needsLiningUp
 import app.lucy.data.HttpException
 import app.lucy.data.LyricsRepo
 import app.lucy.data.LyricsSearch
@@ -13,6 +14,7 @@ import java.io.IOException
 import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -61,6 +63,32 @@ class LyricsSearchTest {
         assertEquals("From the video", r.lyrics!!.lines[0].text); assertEquals(192.0, r.lyrics!!.duration)
         // The album version needs no second search.
         assertEquals("From YouTube", search(videos = listOf(video)).find(file).lyrics!!.lines[0].text)
+    }
+
+    @Test fun `a video that plays gets its own times, and never those of a shorter song`() = runBlocking {
+        val folder = Files.createTempDirectory("lyrics").toFile()
+        val remote = file.copy(kind = TrackKind.REMOTE, title = "Banjaara Mai Tera", artist = "Banjaare")
+        val own = LyricsRepo(folder, search()).forVideo(remote, "official", 200.0)!!
+        assertEquals(15.0, own.lines[0].time); assertFalse(own.needsLiningUp(200.0))
+        // An upload YouTube has no times for, of another length: the words are there, but wait to be lined up.
+        val stranger = LyricsSearch({ listOf(song) }, { emptyList() }, { url, json ->
+            when {
+                "/next" in url && "stranger" in json!! -> "{}"
+                "/next" in url -> """{"browseEndpoint":{"browseId":"MPLYt_1"}}"""
+                "/browse" in url -> timed
+                "/search" in url -> "[]"
+                else -> throw HttpException(404)
+            }
+        })
+        assertTrue(LyricsRepo(folder, stranger).forVideo(remote, "stranger", 200.0)!!.needsLiningUp(200.0))
+        assertFalse(LyricsRepo(folder, stranger).forVideo(remote, "stranger", 178.0)!!.needsLiningUp(178.0))
+    }
+
+    @Test fun `a listener's hunt finds the visitor who is given the times`() = runBlocking {
+        var asked = 0
+        val s = LyricsSearch({ emptyList() }, { emptyList() }, { url, _ -> if ("/next" in url) """{"browseEndpoint":{"browseId":"MPLYt_1"}}""" else if (++asked < 15) bare else timed })
+        assertTrue(s.ofVideo("v", 200.0)!!.synced)
+        assertTrue(asked <= 20, "$asked")
     }
 
     @Test fun `lyrics of another length from before are replaced along with their correction`() = runBlocking {

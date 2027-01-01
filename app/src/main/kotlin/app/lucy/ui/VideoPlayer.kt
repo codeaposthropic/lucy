@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -38,6 +39,9 @@ class VideoPlayer(private val app: Application, private val onChange: (VideoStat
     private var web: WebView? = null
     /** Goes up when Android kills the web page, so the screen asks for a new view. */
     val generation = MutableStateFlow(0)
+    /** YouTube's own full-screen picture while it is open. */
+    val full = MutableStateFlow<View?>(null)
+    private var endFull: WebChromeClient.CustomViewCallback? = null
     private var ready = false
     /** YouTube's script did not load, so this page will never get ready. */
     private var broken = false
@@ -64,7 +68,13 @@ class VideoPlayer(private val app: Application, private val onChange: (VideoStat
     private fun open() { state.value.candidates.getOrNull(state.value.index)?.let { evaluate("lucyLoad('${it.videoId}')") } }
     fun play() = evaluate("p.playVideo()")
     fun pause() = evaluate("p.pauseVideo()")
-    fun stop() { evaluate("lucyStop()"); state.value = VideoState() }
+    fun stop() { leaveFull(); evaluate("lucyStop()"); state.value = VideoState() }
+
+    fun leaveFull() {
+        full.value = null
+        // Cleared first, because the page answers by closing once more.
+        endFull.also { endFull = null }?.onCustomViewHidden()
+    }
     fun seek(seconds: Double) { clock = seconds; clockAt = SystemClock.elapsedRealtime(); evaluate("p.seekTo($seconds,true)") }
 
     /** YouTube reports its time in steps; between reports the clock runs on by itself. */
@@ -82,7 +92,14 @@ class VideoPlayer(private val app: Application, private val onChange: (VideoStat
         w.settings.domStorageEnabled = true
         w.settings.mediaPlaybackRequiresUserGesture = false
         w.addJavascriptInterface(Bridge(), "Lucy")
-        w.webChromeClient = WebChromeClient()
+        w.webChromeClient = object : WebChromeClient() {
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                if (full.value != null) return callback.onCustomViewHidden()
+                endFull = callback
+                full.value = view
+            }
+            override fun onHideCustomView() = leaveFull()
+        }
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!request.isForMainFrame) return false
@@ -97,6 +114,7 @@ class VideoPlayer(private val app: Application, private val onChange: (VideoStat
                 view.destroy()
                 web = null
                 ready = false
+                leaveFull()
                 generation.value++
                 failed("The video player stopped. Try again.")
                 return true
@@ -110,7 +128,7 @@ class VideoPlayer(private val app: Application, private val onChange: (VideoStat
 
     private fun page(w: WebView) = w.loadDataWithBaseURL(ORIGIN, PAGE, "text/html", "utf-8", null)
 
-    fun release() { web?.destroy(); web = null; ready = false }
+    fun release() { leaveFull(); web?.destroy(); web = null; ready = false }
 
     /** Reports only. The page cannot make Lucy do anything through this. */
     inner class Bridge {
