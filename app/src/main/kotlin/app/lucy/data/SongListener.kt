@@ -34,7 +34,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -78,13 +77,14 @@ class Heard(val voice: VoiceCurve, val sound: List<Int>)
 
 data class MoodAlbum(val mood: Mood, val tracks: List<Track>, val cover: Track)
 
-/** What [found] changes for a song whose lyrics have the times [marked]. A shift nobody would notice is left alone. */
-internal fun Track.withShift(found: Double?, marked: Int) = copy(shiftFor = marked, shiftHeard = found != null, lyricShift = found?.takeIf { abs(it) > 0.6 }?.toFloat() ?: 0f)
+/** What [found] changes for a song whose lyrics have the times [marked]. A shift within what listening can tell, 0.3 seconds on songs with known times, is left alone. */
+internal fun Track.withShift(found: Double?, marked: Int) = copy(shiftFor = marked, shiftHeard = found != null, lyricShift = found?.takeIf { abs(it) > 0.35 }?.toFloat() ?: 0f)
 
 /** Milliseconds to add to the clock for lyrics, as worked out by listening. */
 val Track.heardMs get() = (-lyricShift * 1000).roundToInt()
 
-internal val Lyrics.marked get() = lines.map { it.time }.hashCode()
+/** Tells these times from others. Raise the number when the matching changes, and a song is matched again, from what was heard, when it next plays. */
+internal val Lyrics.marked get() = lines.map { it.time }.hashCode() * 31 + 2
 
 /**
  * Listens to every song on the phone once. From the voice it learns where the words are sung, which lines the lyrics up
@@ -140,7 +140,7 @@ class SongListener(
     fun started(id: String) { playing = id; nudged.trySend(Unit) }
 
     private fun charging() = context.getSystemService(BatteryManager::class.java).isCharging
-    private fun mayWork() = charging() || context.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) >= 30 && !context.getSystemService(PowerManager::class.java).isPowerSaveMode
+    fun mayWork() = charging() || context.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) >= 30 && !context.getSystemService(PowerManager::class.java).isPowerSaveMode
 
     private suspend fun work(track: Track, urgent: Boolean) {
         try {
@@ -159,11 +159,6 @@ class SongListener(
             val theme = if (words != null) themeOf(words.lines.map { it.text }) else track.theme
             val shift = if (open) voice!!.shiftOf(words.lines, sameLength = words.duration?.let { abs(it - track.duration) <= 2 } == true) else null
             library.change(track.id) { t -> t.copy(sound = sound, theme = theme).let { if (open) it.withShift(shift, words.marked) else it } }
-            // A correction by hand that says the same has done its work. One that says something else knows better.
-            if (shift != null) {
-                val ms = library.find(track.id)?.heardMs ?: 0
-                settings.update { s -> if (s.nudges[track.id]?.let { abs(it - ms) <= 1500 } == true) s.copy(nudges = s.nudges - track.id) else s }
-            }
             // Lyrics that are promised but not there would bring the song back for ever.
             if (track.hasLyrics && words == null) failed.value += track.id
         } catch (_: IOException) {
@@ -178,13 +173,19 @@ class SongListener(
 
     private fun schedule(work: Boolean) {
         val jobs = context.getSystemService(JobScheduler::class.java)
-        if (!work) { if (!ListenJob.running) jobs.cancel(ID); return }
-        if (jobs.getPendingJob(ID) != null || ListenJob.running) return
-        jobs.schedule(JobInfo.Builder(ID, ComponentName(context, ListenJob::class.java)).setRequiresCharging(true).setPersisted(true).build())
+        // Nothing is sent or fetched. Wi-Fi only tells that the phone is at home and idle enough.
+        for ((id, rule) in listOf<Pair<Int, JobInfo.Builder.() -> JobInfo.Builder>>(
+            CHARGING to { setRequiresCharging(true) }, ON_WIFI to { setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED).setRequiresBatteryNotLow(true) },
+        )) {
+            if (id in ListenJob.running) continue
+            if (!work) jobs.cancel(id)
+            else if (jobs.getPendingJob(id) == null) jobs.schedule(JobInfo.Builder(id, ComponentName(context, ListenJob::class.java)).rule().setBackoffCriteria(60_000, JobInfo.BACKOFF_POLICY_LINEAR).setPersisted(true).build())
+        }
     }
 
     companion object {
-        private const val ID = 4
+        internal const val CHARGING = 4
+        internal const val ON_WIFI = 5
         private const val LOOK_MS = 60_000L
     }
 }
@@ -230,33 +231,34 @@ private class Ears(private val context: Context, private val library: Library) {
     }
 }
 
-/** Lets Lucy go on listening while the phone charges, also when she is closed. */
+/** Lets Lucy go on listening with the app closed: on Wi-Fi, or while the phone charges. Android ends it after some minutes and starts it again later. */
 class ListenJob : JobService() {
-    private var waiting: Job? = null
+    private val waiting = HashMap<Int, Job>()
 
     override fun onStartJob(params: JobParameters): Boolean {
         val app = application as LucyApp
-        running = true
-        waiting = app.scope.launch(Dispatchers.IO) {
+        running += params.jobId
+        waiting[params.jobId] = app.scope.launch(Dispatchers.IO) {
             delay(5_000)
-            app.listener.left.first { it == 0 }
+            // On a low battery there is nothing to hold the phone awake for.
+            while (app.listener.left.value > 0 && app.listener.mayWork()) delay(3_000)
             app.library.store.write()
-            running = false
-            jobFinished(params, false)
+            running -= params.jobId
+            jobFinished(params, app.listener.left.value > 0)
         }
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        waiting?.cancel()
-        running = false
+        waiting.remove(params.jobId)?.cancel()
+        running -= params.jobId
         val app = application as LucyApp
         app.scope.launch(Dispatchers.IO) { app.library.store.write() }
         return app.listener.left.value > 0
     }
 
     companion object {
-        @Volatile var running = false
+        @Volatile var running = emptySet<Int>()
             private set
     }
 }

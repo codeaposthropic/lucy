@@ -71,8 +71,7 @@ class SongListenerTest {
         assertEquals(-6000.0, library.find("late")!!.heardMs.toDouble(), 500.0)
         assertEquals(0, library.find("right")!!.heardMs)
         assertEquals(3000.0, library.find("early")!!.heardMs.toDouble(), 500.0)
-        soon { settings.state.first { "close" !in it.nudges } }
-        assertEquals(mapOf("mine" to 9000), settings.value.nudges, "a different correction by hand stays")
+        assertEquals(mapOf("mine" to 9000, "close" to -5500), settings.value.nudges, "corrections by hand stay")
         assertEquals(6, heard.size)
         val album = soon { l.albums.first { a -> a.any { it.mood == Mood.ROMANTIC && it.tracks.size == 5 } } }
         assertTrue(album.any { it.mood == Mood.POP })
@@ -82,6 +81,17 @@ class SongListenerTest {
         l.started("late")
         soon { library.store.state.first { d -> d.tracks.first { it.id == "late" }.lyricShift < 0 } }
         assertEquals(6, heard.size)
+    }
+
+    @Test fun `goes on with the app closed, on Wi-Fi or while charging`() {
+        val jobs = context.getSystemService(android.app.job.JobScheduler::class.java)
+        library.store.update { it.copy(tracks = listOf(song("a", 6.0))) }
+        listener(charging = false)
+        soon { while (jobs.allPendingJobs.size < 2) kotlinx.coroutines.delay(20) }
+        val (charging, wifi) = jobs.allPendingJobs.sortedBy { it.id }
+        assertTrue(charging.isRequireCharging && charging.isPersisted)
+        @Suppress("DEPRECATION") assertEquals(android.app.job.JobInfo.NETWORK_TYPE_UNMETERED, wifi.networkType)
+        assertTrue(wifi.isPersisted && wifi.isRequireBatteryNotLow && !wifi.isRequireCharging)
     }
 
     @Test fun `a phone on low battery only listens to what plays`() {

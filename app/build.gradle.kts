@@ -18,8 +18,8 @@ android {
         applicationId = "app.lucy"
         minSdk = 26
         targetSdk = 36
-        versionCode = System.getenv("LUCY_BUILD")?.toIntOrNull() ?: 17
-        versionName = "1.14"
+        versionCode = System.getenv("LUCY_BUILD")?.toIntOrNull() ?: 18
+        versionName = "1.14.1"
         // The listening model runs in native code. Only emulators of old phones need the fourth kind.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
