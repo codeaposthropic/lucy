@@ -55,6 +55,8 @@ fun HomeScreen(padding: PaddingValues) {
     val pins = remember(data) { shownPins(data, model) }
     val day by model.app.mixes.store.state.collectAsState()
     val mixes = remember(day, data.tracks) { day.mixes.filter { m -> m.trackIds.count { model.library.find(it) != null } >= 5 } }
+    val moods by model.app.listener.albums.collectAsState()
+    val listening by model.app.listener.left.collectAsState()
     var query by remember { mutableStateOf("") }
     LazyColumn(contentPadding = padding, modifier = Modifier.fillMaxSize()) {
         item {
@@ -84,6 +86,10 @@ fun HomeScreen(padding: PaddingValues) {
         if (pins.isNotEmpty()) {
             item { SectionTitle("Pinned") }
             item { Shelf(pins, { it.pin.toString() }) { p -> Tile(p.name, p.note, p.cover) { model.open(p.page) } } }
+        }
+        if (moods.isNotEmpty() || listening > 0) {
+            item { SectionTitle("Your music by mood", note = if (listening == 0) "Albums Lucy made from the songs on this phone." else "Lucy listens to your songs to fill these albums. ${if (listening == 1) "1 song" else "$listening songs"} to go.") }
+            if (moods.isNotEmpty()) item { Shelf(moods, { it.mood }) { m -> Tile(m.mood.title, "${m.tracks.size} songs", m.cover) { model.open(Detail.OfMood(m.mood)) } } }
         }
         if (mixes.isNotEmpty()) {
             item { SectionTitle("Made for today", note = "From your own songs. New every day, also without internet.") }

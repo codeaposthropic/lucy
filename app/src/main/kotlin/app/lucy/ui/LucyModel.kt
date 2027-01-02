@@ -41,6 +41,7 @@ import app.lucy.core.parseVideoId
 import app.lucy.core.shuffleAround
 import app.lucy.data.SavedQueue
 import app.lucy.data.Settings
+import app.lucy.data.heardMs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -467,7 +468,7 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
     /** True until someone has tapped the line they hear: for a clip, and for a file of another length than the lyrics were made for. */
     fun needsTap(n: Now, l: Lyrics, s: Settings): Boolean {
         val track = n.track ?: return false
-        return if (n.clip) track.id !in s.clipStarts else l.needsLiningUp(if (n.video) video.state.value.duration else track.duration) && timingKey(n) !in s.nudges
+        return if (n.clip) track.id !in s.clipStarts else l.needsLiningUp(if (n.video) video.state.value.duration else track.duration) && timingKey(n) !in s.nudges && (n.video || library.find(track.id)?.shiftHeard != true)
     }
 
     /** Makes a line the current one, wherever the song is now. */
@@ -490,9 +491,13 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
         else seek(app.timing(timingId(n)).seekFor(time))
     }
 
+    /** What Lucy worked out by listening. A correction by hand starts from there and takes its place. */
+    fun heardMs(key: String) = library.find(key)?.heardMs ?: 0
+
     fun nudge(key: String, by: Int?) = app.settings.update {
-        val v = if (by == null) 0 else ((it.nudges[key] ?: 0) + by).coerceIn(-MAX_NUDGE, MAX_NUDGE)
-        it.copy(nudges = if (v == 0) it.nudges - key else it.nudges + (key to v))
+        val own = heardMs(key)
+        val v = if (by == null) own else ((it.nudges[key] ?: own) + by).coerceIn(-MAX_NUDGE, MAX_NUDGE)
+        it.copy(nudges = if (v == own) it.nudges - key else it.nudges + (key to v))
     }
 
     // ---- Selecting ----
@@ -565,6 +570,7 @@ sealed interface Detail {
     data class OfPlaylist(val id: String) : Detail
     data class Smart(val kind: app.lucy.core.LibraryFilter) : Detail
     data class OfMix(val id: String) : Detail
+    data class OfMood(val mood: app.lucy.core.Mood) : Detail
     data class OfRules(val id: String) : Detail
     data class OfArtist(val key: String) : Detail
     data class OfGenre(val key: String) : Detail

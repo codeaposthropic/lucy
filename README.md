@@ -14,6 +14,8 @@ A free music player for Android. No ads, no tracking, and no account needed. Con
 - Corrections for thousands of measured headphones and earbuds from [AutoEq](https://github.com/jaakkopasanen/AutoEq). A pair that nobody has measured can be tuned by ear in five questions
 - Speed and pitch, each on its own
 - Synced lyrics from `.lrc` files, YouTube Music or LRCLIB, fetched ahead of time for the songs on the phone so they work offline. Hold a line to line it up with what you hear
+- Lucy listens to each song on the phone once, finds where the words are sung and lines the lyrics up with that very file. On the phone itself, with [YAMNet](https://www.kaggle.com/models/google/yamnet) (Apache 2.0)
+- Albums by mood and genre, such as Romantic, Pop or Party, made from your own songs by their genre, words and sound
 - Lyrics translated into English, Hindi or Nepali with Google Translate, and Hindi and Nepali in English letters
 - Home screen widget, Android Auto ([switch it on](#android-auto)) and Google Cast to a TV or speaker
 - Dark and light look, in the colour of the cover or one you choose

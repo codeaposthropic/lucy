@@ -120,13 +120,23 @@ fun volumeToGain(slider: Float): Float {
 fun dbToGain(db: Float): Float = 10f.pow(db / 20)
 fun gainToDb(gain: Float): Float = if (gain <= 1e-6f) -120f else 20 * log10(gain)
 
-/** ReplayGain that never lifts the known peak past full scale. */
-fun replayGainDb(mode: GainMode, rg: ReplayGain?): Float {
+/**
+ * What the curve and its preamp take away from the loudness, to be given back. The limiter holds the few peaks that
+ * then reach the top, and without a limiter nothing is given back.
+ */
+fun makeupDb(eq: EqSettings, preampDb: Float, limiter: Boolean): Float = if (limiter) (-loudnessShiftDb(eq, preampDb)).coerceIn(0f, 6f) else 0f
+
+/** ReplayGain levels songs at -18 LUFS, 10 dB under what today's songs are made at and other players play. Headphones then run out of volume. */
+private const val LOUDER_DB = 8f
+/** How far quiet songs may be pushed into the limiter to reach that. */
+private const val PUSH_DB = 3f
+
+/** The change in level that makes songs equally loud, at about -10 LUFS. Lifts a song no further than its peaks and the limiter allow. */
+fun replayGainDb(mode: GainMode, rg: ReplayGain?, limiter: Boolean = true): Float {
     if (mode == GainMode.OFF || rg == null) return 0f
     val gain = (if (mode == GainMode.ALBUM) rg.albumGain ?: rg.trackGain else rg.trackGain ?: rg.albumGain) ?: return 0f
-    val peak = rg.trackPeak
-    if (gain > 0 && peak != null && peak > 0) return min(gain, max(0f, -20 * log10(peak)))
-    return gain.coerceIn(-24f, 12f)
+    val room = max(0f, -20 * log10((rg.trackPeak ?: 1f).coerceIn(1e-3f, 1f))) + if (limiter) PUSH_DB else 0f
+    return min(gain + LOUDER_DB, room).coerceIn(-24f, 12f)
 }
 
 object Presets {

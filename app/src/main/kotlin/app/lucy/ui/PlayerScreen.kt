@@ -110,6 +110,7 @@ fun currentLine(offset: Int = 0): String {
     val now by model.now.collectAsState()
     val settings by model.settings.collectAsState()
     val state by model.lyrics.collectAsState()
+    model.library.store.state.collectAsState().value
     val lyrics = (state as? LyricState.Ready)?.lyrics?.takeIf { it.synced } ?: return ""
     if (model.needsTap(now, lyrics, settings)) return ""
     val position = rememberPosition()
@@ -303,7 +304,10 @@ private fun SyncBar(track: Track, now: Now, lyrics: Lyrics) {
     val settings by model.settings.collectAsState()
     val shown by model.video.state.collectAsState()
     val key = remember(now, shown) { model.timingKey(now) }
-    val nudge = settings.nudges[key] ?: 0
+    // Listening may end while the page is open.
+    model.library.store.state.collectAsState().value
+    val heard = model.heardMs(key)
+    val nudge = settings.nudges[key] ?: heard
     val tap = !now.clip && model.needsTap(now, lyrics, settings)
     Row(Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Label(
@@ -311,6 +315,7 @@ private fun SyncBar(track: Track, now: Now, lyrics: Lyrics) {
                 now.clip && track.id !in settings.clipStarts -> "30s clip. Tap the line you hear."
                 now.clip -> "30s clip, aligned"
                 tap -> if (now.video) "This video and these lyrics differ in length. Tap the line you hear." else "Your file and these lyrics differ in length. Tap the line you hear."
+                key !in settings.nudges && !now.video && model.library.find(key)?.shiftHeard == true -> "Lined up by listening. Out of step? Hold the line you hear."
                 nudge == 0 -> "Out of step? Hold the line you hear."
                 else -> "Lyrics ${shift(abs(nudge))} ${if (nudge > 0) "sooner" else "later"}"
             },
@@ -332,6 +337,7 @@ private fun LyricLines(lyrics: Lyrics, now: Now) {
     val settings by model.settings.collectAsState()
     val list = rememberLazyListState()
     val position = rememberPosition()
+    model.library.store.state.collectAsState().value
     val aligned = !model.needsTap(now, lyrics, settings)
     val active by remember(lyrics, settings, now.mediaId) { derivedStateOf { if (lyrics.synced && aligned) activeLine(lyrics.lines, model.lyricTime(position.value)) else -1 } }
     val translation by model.translation.collectAsState()

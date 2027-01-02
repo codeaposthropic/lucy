@@ -314,6 +314,7 @@ class PlaybackService : MediaLibraryService() {
     private fun loadLyrics(mediaId: String?) {
         lyrics = null
         lyricsFor = mediaId
+        if (mediaId != null) app.listener.started(mediaId)
         if (mediaId == null || !app.settings.value.lockScreenLyrics) return
         val track = app.library.find(mediaId.removePrefix(AudioBus.CLIP)) ?: return
         scope.launch {
@@ -331,7 +332,7 @@ class PlaybackService : MediaLibraryService() {
         if (!s.lockScreenLyrics || lyricsFor != p.currentMediaItem?.mediaId) return
         val clip = lyricsFor!!.startsWith(AudioBus.CLIP)
         // Without knowing which line is being sung, the title stays the title.
-        if (!clip && lyricsNeedTap && lyricsFor!! !in s.nudges) return showLine(NONE)
+        if (!clip && lyricsNeedTap && lyricsFor!! !in s.nudges && app.library.find(lyricsFor!!)?.shiftHeard != true) return showLine(NONE)
         if (clip && lyricsFor!!.removePrefix(AudioBus.CLIP) !in s.clipStarts) return
         showLine(activeLine(lines, app.timing(lyricsFor!!).lyricTime(p.currentPosition / 1000.0)))
     }

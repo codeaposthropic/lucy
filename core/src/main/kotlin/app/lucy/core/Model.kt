@@ -69,6 +69,16 @@ data class Track(
     /** Tempo in beats per minute, and when the first beat falls in seconds. 0 means there is no steady beat. */
     val bpm: Float? = null,
     val beat: Float = 0f,
+    /** How the song sounds, from listening to it; see soundOf. Null until Lucy has listened. */
+    val sound: List<Int>? = null,
+    /** What its words are about; see themeOf. */
+    val theme: List<Int>? = null,
+    /** Seconds the words are sung later than its lyrics say, from listening to the file. */
+    val lyricShift: Float = 0f,
+    /** The voice was clear enough to be certain of [lyricShift]. */
+    val shiftHeard: Boolean = false,
+    /** Which times of the lyrics [lyricShift] was worked out for. Null when it was not tried. */
+    val shiftFor: Int? = null,
 )
 
 @Serializable

@@ -103,7 +103,7 @@ fun EqScreen(padding: PaddingValues) {
         FineFilters(s.eq)
 
         SectionTitle("Headroom")
-        SwitchRow("Automatic preamp", "Lowers the level by exactly the tallest boost, so the EQ can't clip.", s.autoPreamp) { on -> update { it.copy(autoPreamp = on, manualPreampDb = preamp) } }
+        SwitchRow("Automatic preamp", "Lowers the level by the tallest boost so that the EQ can't clip. With the limiter on, songs get the loudness this costs back.", s.autoPreamp) { on -> update { it.copy(autoPreamp = on, manualPreampDb = preamp) } }
         LineSlider("Preamp", if (s.autoPreamp) "Automatic" else "Manual", preamp, enabled = !s.autoPreamp, range = -24f..6f) { v -> update { it.copy(manualPreampDb = v) } }
         SwitchRow("True-peak limiter", "Holds the output under -1 dBTP. Quiet when there is nothing to do.", s.limiter) { on -> update { it.copy(limiter = on) } }
         Meter()
@@ -113,6 +113,7 @@ fun EqScreen(padding: PaddingValues) {
             Choices(GainMode.entries, s.gainMode, { when (it) { GainMode.OFF -> "Off"; GainMode.TRACK -> "By song"; GainMode.ALBUM -> "By album" } }) { m -> update { it.copy(gainMode = m) } }
         }
         LineSlider("Volume", "On top of the phone's volume", s.volume, range = 0f..1f, text = { "${(it * 100).roundToInt()}%" }, step = 0.01f, zero = 1f) { v -> update { it.copy(volume = v) } }
+        SwitchRow("Extra loud", "For headphones that stay too quiet at full volume. Loud parts are pressed together a little.", s.extraLoud) { on -> update { it.copy(extraLoud = on) } }
         LineSlider("Crossfade", "Between songs", s.crossfadeSeconds.toFloat(), range = 0f..12f, text = { if (it < 0.5f) "Off" else "${it.roundToInt()} s" }, step = 1f) { v -> update { it.copy(crossfadeSeconds = v.roundToInt()) } }
         SwitchRow("Keep albums gapless", "Songs from the same album join without a gap or a fade.", s.gaplessAlbums) { on -> update { it.copy(gaplessAlbums = on) } }
         SwitchRow("Mix on the beat", "During a crossfade the next song starts on the beat, at the same tempo, like a DJ would. Songs without a steady beat, or too far apart, fade as usual." + if (s.crossfadeSeconds == 0) " Turns on a crossfade of 8 seconds." else "", s.beatMatch) { on -> update { it.copy(beatMatch = on, crossfadeSeconds = if (on && it.crossfadeSeconds == 0) 8 else it.crossfadeSeconds) } }

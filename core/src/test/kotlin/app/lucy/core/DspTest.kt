@@ -82,10 +82,21 @@ class DspTest {
     }
 
     @Test fun `replay gain never pushes a known peak over full scale`() {
-        assertEquals(0f, replayGainDb(GainMode.TRACK, ReplayGain(6f, trackPeak = 1f)))
-        assertEquals(-7f, replayGainDb(GainMode.TRACK, ReplayGain(-7f, -5f, 1f)))
-        assertEquals(-5f, replayGainDb(GainMode.ALBUM, ReplayGain(-7f, -5f, 1f)))
+        assertEquals(0f, replayGainDb(GainMode.TRACK, ReplayGain(6f, trackPeak = 1f), limiter = false))
+        assertEquals(3f, replayGainDb(GainMode.TRACK, ReplayGain(6f, trackPeak = 1f)))
+        assertEquals(-4f, replayGainDb(GainMode.TRACK, ReplayGain(-12f, -10f, 1f)))
+        assertEquals(-2f, replayGainDb(GainMode.ALBUM, ReplayGain(-12f, -10f, 1f)))
         assertEquals(0f, replayGainDb(GainMode.OFF, ReplayGain(-7f)))
+    }
+
+    @Test fun `the limiter lets the loudness an EQ costs come back`() {
+        for (p in Presets.ALL) {
+            val pre = autoPreampDb(p.eq); val more = makeupDb(p.eq, pre, limiter = true)
+            assertEquals(0f, makeupDb(p.eq, pre, limiter = false))
+            assertTrue(more in 0f..6f)
+            val loud = run(DspChain(rate, 2), sine(1000.0, 0.99, rate), DspParams(p.eq, pre + more + 5f, limiter = true), 3f)
+            assertTrue(loud.maxOf { kotlin.math.abs(it) } <= 1f, p.name)
+        }
     }
 
     @Test fun `volume curve`() {

@@ -18,8 +18,10 @@ android {
         applicationId = "app.lucy"
         minSdk = 26
         targetSdk = 36
-        versionCode = System.getenv("LUCY_BUILD")?.toIntOrNull() ?: 16
-        versionName = "1.13.1"
+        versionCode = System.getenv("LUCY_BUILD")?.toIntOrNull() ?: 17
+        versionName = "1.14"
+        // The listening model runs in native code. Only emulators of old phones need the fourth kind.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     signingConfigs {
         if (signing != null) create("own") {
@@ -73,6 +75,7 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("com.google.android.gms:play-services-auth:22.0.0")
+    implementation("com.google.ai.edge.litert:litert:1.4.1")
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.17")

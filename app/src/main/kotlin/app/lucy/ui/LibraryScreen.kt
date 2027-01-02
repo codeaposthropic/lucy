@@ -99,6 +99,7 @@ fun LibraryScreen(padding: PaddingValues) {
             is Detail.OfPlaylist -> PlaylistDetail(d.id, padding)
             is Detail.Smart -> SmartDetail(d.kind, padding)
             is Detail.OfMix -> MixDetail(d.id, padding)
+            is Detail.OfMood -> MoodDetail(d.mood, padding)
             is Detail.OfRules -> RulesDetail(d.id, padding)
             is Detail.OfArtist -> ArtistDetail(d.key, padding)
             is Detail.OfGenre -> GroupDetail(d.key, "Genre", ::groupGenres, padding)
@@ -349,6 +350,24 @@ private fun MixDetail(id: String, padding: PaddingValues) {
         item { ListActions(list) }
         items(list, key = { it.id }) { t -> TrackRow(t, now.track?.id == t.id) { model.play(t, list) } }
         item { Label("New every day. To keep this one, save it as a playlist.", Type.small, Ink.faint, Modifier.padding(20.dp), lines = 2) }
+    }
+}
+
+@Composable
+private fun MoodDetail(mood: app.lucy.core.Mood, padding: PaddingValues) {
+    val model = LocalModel.current
+    val now by model.now.collectAsState()
+    val albums by model.app.listener.albums.collectAsState()
+    // Songs that are found while the page is open come in at the end, so nothing jumps under a finger.
+    val album = albums.firstOrNull { it.mood == mood }
+    if (album == null) { LaunchedEffect(Unit) { model.back() }; return }
+    val order = remember { HashMap<String, Int>() }
+    val list = remember(album) { album.tracks.onEach { order.getOrPut(it.id) { order.size } }.sortedBy { order[it.id] } }
+    LazyColumn(contentPadding = padding, modifier = Modifier.fillMaxSize()) {
+        item { DetailTop(mood.title, "${mood.note} from your own music", album.cover) { IconAction(R.drawable.ic_folder_plus, "Keep as a playlist", Ink.soft, 19.dp) { model.sheet = Sheet.AddTo(list) } } }
+        item { ListActions(list) }
+        items(list, key = { it.id }) { t -> TrackRow(t, now.track?.id == t.id) { model.play(t, list) } }
+        item { Label("Lucy chose these from the genre, the words and the sound. New songs join by themselves.", Type.small, Ink.faint, Modifier.padding(20.dp), lines = 2) }
     }
 }
 
