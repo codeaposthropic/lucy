@@ -34,6 +34,8 @@ import app.lucy.data.LyricsRepo
 import app.lucy.data.LyricsSearch
 import app.lucy.data.QueueState
 import app.lucy.data.Settings
+import app.lucy.data.SongListener
+import app.lucy.data.heardMs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,6 +60,7 @@ class LucyApp : Application() {
     lateinit var covers: CoverFinder private set
     lateinit var lyricsFinder: LyricsFinder private set
     lateinit var background: BackgroundWork private set
+    lateinit var listener: SongListener private set
     lateinit var duplicates: DuplicateFinder private set
     lateinit var output: OutputWatcher private set
     lateinit var listening: JsonStore<Listening> private set
@@ -93,6 +96,7 @@ class LucyApp : Application() {
         catalog = Catalog { settings.value.youtubeKey }
         lyrics = LyricsRepo(library.lyrics, LyricsSearch({ catalog.songs(it, null) }, catalog::musicVideos, { url, json -> Http.text(url, if (json != null) mapOf("User-Agent" to Http.DESKTOP) else emptyMap(), json = json) }, File(filesDir, "visitor"))) { id ->
             settings.update { it.copy(nudges = it.nudges - id) }
+            library.change(id) { it.copy(lyricShift = 0f, shiftHeard = false, shiftFor = null, theme = null) }
         }
         bus = AudioBus(library::find)
         importer = Importer(this, library, lyrics, scope)
@@ -104,6 +108,7 @@ class LucyApp : Application() {
         lyricsFinder = LyricsFinder(library, lyrics, settings, covers, importer, scope)
         background = BackgroundWork(this, library, settings, covers, scope)
         duplicates = DuplicateFinder(this, library, settings, importer, scope, ::message)
+        listener = SongListener(this, library, lyrics, settings, importer, scope)
         bus.apply(settings.value)
         scope.launch { settings.state.collect(bus::apply) }
         listening = JsonStore(File(filesDir, "listening.json"), Listening.serializer(), Listening(), scope)
@@ -126,6 +131,7 @@ class LucyApp : Application() {
         val s = settings.value
         val id = mediaId.removePrefix(AudioBus.CLIP)
         val clip = if (mediaId.startsWith(AudioBus.CLIP)) s.clipStarts[id] ?: 0.0 else 0.0
-        return LyricTiming(s.nudges[id] ?: 0, s.profile.latencyMs, clip)
+        // What was heard is about the file, not about the 30 second clip.
+        return LyricTiming(s.nudges[id] ?: if (id == mediaId) library.find(id)?.heardMs ?: 0 else 0, s.profile.latencyMs, clip)
     }
 }

@@ -12,12 +12,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -60,9 +57,17 @@ object Artwork {
         return ArtColor.clamp(ArtColor.extract(px) ?: drawn(track))
     }
 
-    /** Twelve pixels across. Stretched to a whole screen it is already a blur, on every Android version. */
-    suspend fun tiny(context: Context, library: Library, track: Track): ImageBitmap? = withContext(Dispatchers.IO) {
-        bitmap(context, library, track, 48)?.let { android.graphics.Bitmap.createScaledBitmap(it, 12, 12, true).asImageBitmap() }
+    /**
+     * Six pixels across, in colours that text can be read on. Stretched to a whole screen it is a soft blend of
+     * the cover's colours, on every Android version.
+     */
+    suspend fun tiny(context: Context, library: Library, track: Track, light: Boolean): ImageBitmap? = withContext(Dispatchers.IO) {
+        bitmap(context, library, track, 48)?.let { b ->
+            val px = IntArray(36)
+            android.graphics.Bitmap.createScaledBitmap(b, 6, 6, true).getPixels(px, 0, 6, 0, 0, 6, 6)
+            for (i in px.indices) px[i] = 0xFF000000.toInt() or ArtColor.backdrop(px[i] and 0xFFFFFF, light)
+            android.graphics.Bitmap.createBitmap(px, 6, 6, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+        }
     }
 }
 
@@ -93,23 +98,21 @@ private fun Sleeve(track: Track) {
     }
 }
 
+/** The cover's own colours, quiet enough that lyrics in any colour stay readable on them. */
 @Composable
-fun Backdrop(track: Track?, modifier: Modifier = Modifier, strength: Float = 0.5f) {
+fun Backdrop(track: Track?, modifier: Modifier = Modifier) {
     val model = LocalModel.current
     val context = LocalContext.current
-    var shown by remember { mutableStateOf<ImageBitmap?>(null) }
-    val loaded by produceState<ImageBitmap?>(null, track?.id, track?.coverFile, track?.coverUrl) {
-        value = track?.let { Artwork.tiny(context, model.library, it) }
-        shown = value
+    val light = Ink.light
+    val image by produceState<ImageBitmap?>(null, track?.id, track?.coverFile, track?.coverUrl, light) {
+        value = track?.let { Artwork.tiny(context, model.library, it, light) }
     }
-    val fallback = track?.let { Color(0xFF000000 or Artwork.drawn(it).toLong()) } ?: Ink.base
-    // Dark text stands on it in the light look, so the picture steps back there.
-    val seen = if (Ink.light) strength * 0.6f else strength
+    val fallback = track?.let { Color(0xFF000000 or ArtColor.backdrop(Artwork.drawn(it), light).toLong()) } ?: Ink.base
     Box(modifier.background(Ink.base)) {
-        Crossfade(shown ?: loaded, animationSpec = tween(900), label = "backdrop") { image ->
-            if (image != null) Image(image, null, Modifier.fillMaxSize().alpha(seen), contentScale = ContentScale.Crop, filterQuality = FilterQuality.High)
-            else Box(Modifier.fillMaxSize().alpha(seen * 0.6f).background(Brush.verticalGradient(listOf(fallback.copy(alpha = 0.55f), Color.Transparent))))
+        Crossfade(image, animationSpec = tween(900), label = "backdrop") { shown ->
+            if (shown != null) Image(shown, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.High)
+            else Box(Modifier.fillMaxSize().background(fallback))
         }
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Ink.base.copy(alpha = 0.25f), 0.55f to Ink.base.copy(alpha = 0.72f), 1f to Ink.base)))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 0.45f to Ink.base.copy(alpha = 0.3f), 1f to Ink.base.copy(alpha = 0.9f))))
     }
 }

@@ -19,6 +19,8 @@ data class Settings(
     val limiter: Boolean = true,
     val gainMode: GainMode = GainMode.TRACK,
     val volume: Float = 1f,
+    /** A few dB more, held by the limiter. */
+    val extraLoud: Boolean = false,
     val crossfadeSeconds: Int = 0,
     val gaplessAlbums: Boolean = true,
     /** Do not give up the speaker when a game or another app starts making sound. */
@@ -35,6 +37,8 @@ data class Settings(
     val coversOnMobile: Boolean = false,
     /** Discover shows only songs that can be saved for offline. */
     val onlyDownloads: Boolean = false,
+    /** Discover shows only songs that play on with the screen off. */
+    val onlyBackground: Boolean = false,
     /** Fetch lyrics ahead of time for the songs on this phone. */
     val autoLyrics: Boolean = true,
     /** Take a song out when it is in the library twice. */
@@ -48,6 +52,8 @@ data class Settings(
     /** Go on with similar songs when the queue ends. */
     val autoplay: Boolean = true,
     val speed: Float = 1f,
+    /** The floating YouTube window is at its larger size. */
+    val largeVideo: Boolean = false,
     /** In semitones. */
     val pitch: Float = 0f,
     /** Join songs on the beat during a crossfade. */
@@ -57,6 +63,8 @@ data class Settings(
     val color: Int? = null,
     val lastBackup: Long = 0,
     /** Per track lyric nudge in milliseconds. */
+    /** Listen to the songs on the phone, to line up lyrics and to fill the albums by mood. */
+    val listen: Boolean = true,
     val nudges: Map<String, Int> = emptyMap(),
     /** Per clip: where in the song it starts, learned from tapping a line. */
     val clipStarts: Map<String, Double> = emptyMap(),

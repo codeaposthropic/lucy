@@ -4,6 +4,7 @@ import app.lucy.core.dsp.DspParams
 import app.lucy.core.dsp.SpectrumTap
 import app.lucy.core.dsp.autoPreampDb
 import app.lucy.core.dsp.loudnessShiftDb
+import app.lucy.core.dsp.makeupDb
 import app.lucy.core.dsp.replayGainDb
 import app.lucy.core.GainMode
 import app.lucy.core.ReplayGain
@@ -29,15 +30,18 @@ class AudioBus(private val find: (String) -> Track?) {
     fun apply(s: Settings) {
         val eq = s.eq
         val preamp = if (s.autoPreamp) autoPreampDb(eq) else s.manualPreampDb
-        params = DspParams(eq, preamp, s.tuned, loudnessShiftDb(eq, preamp).coerceAtMost(6f), s.limiter)
+        val makeup = if (s.autoPreamp) makeupDb(eq, preamp, s.limiter) else 0f
+        val boost = if (s.extraLoud) EXTRA_DB else 0f
+        params = DspParams(eq, preamp + makeup + boost, s.tuned, (loudnessShiftDb(eq, preamp) + makeup).coerceAtMost(6f) + boost, s.limiter || s.extraLoud)
         gainMode = s.gainMode
     }
 
     /** Read once per track, so a loudness measured during playback never shifts the volume mid-song. */
     fun gainInfo(mediaId: String?): ReplayGain? = mediaId?.takeUnless { it.startsWith(CLIP) }?.let(find)?.replayGain
-    fun gainDb(info: ReplayGain?) = replayGainDb(gainMode, info)
+    fun gainDb(info: ReplayGain?) = replayGainDb(gainMode, info, params.limiter)
 
     companion object {
         const val CLIP = "clip:"
+        private const val EXTRA_DB = 5f
     }
 }

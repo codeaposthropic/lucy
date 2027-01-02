@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import app.lucy.ui.DiscoverScreen
 import app.lucy.ui.EqScreen
 import app.lucy.ui.FloatingVideo
+import app.lucy.ui.FullScreenVideo
 import app.lucy.ui.Glyph
 import app.lucy.ui.GoogleSignInHost
 import app.lucy.ui.HomeScreen
@@ -130,7 +131,14 @@ fun LucyRoot(model: LucyModel) {
                 val bars = if (light) SystemBarStyle.light(0, 0) else SystemBarStyle.dark(0)
                 (activity as? ComponentActivity)?.enableEdgeToEdge(bars, bars)
             }
-            BoxWithConstraints(Modifier.fillMaxSize().background(Ink.base)) { if (maxWidth >= 840.dp) Wide(model) else Phone(model) }
+            val full by model.video.full.collectAsState()
+            val layout = remember { booleanArrayOf(false) }
+            BoxWithConstraints(Modifier.fillMaxSize().background(Ink.base)) {
+                // A full-screen video turns the phone. Changing the layout under it would move the video's page and end it.
+                if (full == null) layout[0] = maxWidth >= 840.dp
+                if (layout[0]) Wide(model) else Phone(model)
+                FullScreenVideo()
+            }
         }
     }
 }
@@ -178,7 +186,7 @@ private fun Phone(model: LucyModel) {
             PlayerScreen(docked = false)
         }
         if (model.playerOpen) Box(Modifier.align(Alignment.TopCenter).padding(top = bars.calculateTopPadding() + 48.dp)) { Message(model) }
-        FloatingVideo(bars.calculateBottomPadding() + 64.dp + mini + 14.dp)
+        FloatingVideo(bars.calculateTopPadding(), bars.calculateBottomPadding() + 64.dp + mini + 14.dp)
         Sheets()
     }
 }
@@ -206,7 +214,7 @@ private fun Wide(model: LucyModel) {
             }
             PlayerScreen(docked = true, Modifier.width(390.dp).fillMaxHeight())
         }
-        FloatingVideo(20.dp)
+        FloatingVideo(bars.calculateTopPadding(), 20.dp)
         Sheets()
     }
 }

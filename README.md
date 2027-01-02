@@ -14,6 +14,8 @@ A free music player for Android. No ads, no tracking, and no account needed. Con
 - Corrections for thousands of measured headphones and earbuds from [AutoEq](https://github.com/jaakkopasanen/AutoEq). A pair that nobody has measured can be tuned by ear in five questions
 - Speed and pitch, each on its own
 - Synced lyrics from `.lrc` files, YouTube Music or LRCLIB, fetched ahead of time for the songs on the phone so they work offline. Hold a line to line it up with what you hear
+- Lucy listens to each song on the phone once, finds where the words are sung and lines the lyrics up with that very file. On the phone itself, with [YAMNet](https://www.kaggle.com/models/google/yamnet) (Apache 2.0)
+- Albums by mood and genre, such as Romantic, Pop or Party, made from your own songs by their genre, words and sound
 - Lyrics translated into English, Hindi or Nepali with Google Translate, and Hindi and Nepali in English letters
 - Home screen widget, Android Auto ([switch it on](#android-auto)) and Google Cast to a TV or speaker
 - Dark and light look, in the colour of the cover or one you choose
@@ -22,6 +24,8 @@ A free music player for Android. No ads, no tracking, and no account needed. Con
 - New artists close to the ones in your library, and new songs from labels and channels that present them
 - Discover: full songs from Audius that play in the background and can be downloaded when the artist allows it
 - Free Creative Commons albums from the Internet Archive's netlabels, all downloadable, and a filter that shows only songs that can be kept
+- A filter in Discover for songs that play on with the screen off
+- A YouTube video window you can drag anywhere, in two sizes and full screen
 - For you: new songs based on your YouTube likes, the latest music from channels you follow, and your liked songs ([set-up](docs/google-sign-in.md)). Likes and dislikes from Spotify can shape it too ([how](docs/spotify.md))
 - Album covers from YouTube Music (or the video's picture) for the songs on the phone, found by title, artist and length and kept offline
 - YouTube songs in the official player with synced lyrics. Its rules apply: the video stays visible, playback pauses with the screen off, and the sound does not go through the EQ

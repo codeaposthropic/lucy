@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -71,6 +72,8 @@ val LocalAccent = compositionLocalOf { Accent(Color(0xFF000000 or ArtColor.FALLB
 val LocalModel = staticCompositionLocalOf<LucyModel> { error("No model") }
 
 val accent: Color @Composable get() = LocalAccent.current.color
+/** The line being sung: the cover's colour, mixed with the text colour so that it stands out from a cover of the same colour. */
+val sung: Color @Composable get() = lerp(Ink.text, LocalAccent.current.color, 0.45f)
 
 /** The cover's colour glides everywhere at once: one animation at the root, read by every control. */
 @Composable

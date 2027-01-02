@@ -41,6 +41,7 @@ import app.lucy.core.parseVideoId
 import app.lucy.core.shuffleAround
 import app.lucy.data.SavedQueue
 import app.lucy.data.Settings
+import app.lucy.data.heardMs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -179,10 +180,13 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
     fun loadLyrics(track: Track) {
         lyricJob?.cancel()
         lyrics.value = LyricState.Loading
+        // A video has times of its own, so the words wait until it is known which one plays.
+        val playing = if (now.value.video) playingVideo() else null
+        if (now.value.video && playing == null && video.state.value.status != VideoStatus.FAILED) return
         translation.value = emptyMap()
         lyricJob = viewModelScope.launch {
             lyrics.value = try {
-                app.lyrics.find(track)?.let { LyricState.Ready(it) } ?: LyricState.None
+                (if (playing != null) app.lyrics.forVideo(track, playing.videoId, playing.duration.toDouble()) else app.lyrics.find(track))?.let { LyricState.Ready(it) } ?: LyricState.None
             } catch (_: java.io.IOException) {
                 LyricState.Offline
             }
@@ -393,12 +397,16 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
     }
 
     private var videoClock: Job? = null
+    /** The video whose lyrics were looked up last. */
+    private var lyricsOf: String? = null
+    private fun playingVideo() = video.state.value.let { it.candidates.getOrNull(it.index) }
 
     private fun openVideo() {
         videoClock?.cancel()
         videoClock = viewModelScope.launch { while (true) { now.value.let { if (it.video && it.playing && it.track != null) app.heard(it.track, video.position()) }; delay(500) } }
         controller?.pause()
         val track = videoQueue.getOrNull(videoIndex) ?: return
+        lyricsOf = null
         video.finding()
         show(Now(track, "yt:${track.id}", video = true, loading = true, queue = videoQueue.map { it.id }, index = videoIndex))
         videoJob?.cancel()
@@ -431,6 +439,9 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
 
     private fun onVideo(s: VideoState) {
         if (!now.value.video) return
+        // Also when YouTube refuses one upload and the next takes its place.
+        val id = s.candidates.getOrNull(s.index)?.videoId
+        if (id != null && id != lyricsOf || id == null && s.status == VideoStatus.FAILED) { lyricsOf = id; now.value.track?.let(::loadLyrics) }
         if (s.status == VideoStatus.ENDED) {
             // After the last video nothing plays any more, so the screen may switch off.
             now.value = now.value.copy(playing = false, loading = false)
@@ -447,13 +458,17 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Lyrics ----
 
-    private fun timingId(n: Now) = if (n.video) n.track!!.id else n.mediaId!!
+    private fun timingId(n: Now) = if (n.video) timingKey(n) else n.mediaId!!
+
+    /** What a correction belongs to. Each video of a song has its own, apart from the file on the phone. */
+    fun timingKey(n: Now): String = if (n.video) "yt:" + (playingVideo()?.videoId ?: n.track?.id) else n.track?.id.orEmpty()
+
     fun lyricTime(position: Double): Double = now.value.let { if (it.track == null) 0.0 else app.timing(timingId(it)).lyricTime(position) }
 
     /** True until someone has tapped the line they hear: for a clip, and for a file of another length than the lyrics were made for. */
     fun needsTap(n: Now, l: Lyrics, s: Settings): Boolean {
         val track = n.track ?: return false
-        return if (n.clip) track.id !in s.clipStarts else !n.video && l.needsLiningUp(track.duration) && track.id !in s.nudges
+        return if (n.clip) track.id !in s.clipStarts else l.needsLiningUp(if (n.video) video.state.value.duration else track.duration) && timingKey(n) !in s.nudges && (n.video || library.find(track.id)?.shiftHeard != true)
     }
 
     /** Makes a line the current one, wherever the song is now. */
@@ -463,7 +478,7 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
         if (n.clip) return tapLine(time)
         // Zero would mean that nothing was lined up.
         val ms = app.timing(timingId(n)).nudgeFor(time, position()).coerceIn(-MAX_NUDGE, MAX_NUDGE).let { if (it == 0) 1 else it }
-        app.settings.update { it.copy(nudges = it.nudges + (track.id to ms)) }
+        app.settings.update { it.copy(nudges = it.nudges + (timingKey(n) to ms)) }
     }
 
     /** In a clip the tapped line becomes the current one; anywhere else playback jumps to it. */
@@ -476,9 +491,13 @@ class LucyModel(application: Application) : AndroidViewModel(application) {
         else seek(app.timing(timingId(n)).seekFor(time))
     }
 
-    fun nudge(track: Track, by: Int?) = app.settings.update {
-        val v = if (by == null) 0 else ((it.nudges[track.id] ?: 0) + by).coerceIn(-MAX_NUDGE, MAX_NUDGE)
-        it.copy(nudges = if (v == 0) it.nudges - track.id else it.nudges + (track.id to v))
+    /** What Lucy worked out by listening. A correction by hand starts from there and takes its place. */
+    fun heardMs(key: String) = library.find(key)?.heardMs ?: 0
+
+    fun nudge(key: String, by: Int?) = app.settings.update {
+        val own = heardMs(key)
+        val v = if (by == null) own else ((it.nudges[key] ?: own) + by).coerceIn(-MAX_NUDGE, MAX_NUDGE)
+        it.copy(nudges = if (v == own) it.nudges - key else it.nudges + (key to v))
     }
 
     // ---- Selecting ----
@@ -551,6 +570,7 @@ sealed interface Detail {
     data class OfPlaylist(val id: String) : Detail
     data class Smart(val kind: app.lucy.core.LibraryFilter) : Detail
     data class OfMix(val id: String) : Detail
+    data class OfMood(val mood: app.lucy.core.Mood) : Detail
     data class OfRules(val id: String) : Detail
     data class OfArtist(val key: String) : Detail
     data class OfGenre(val key: String) : Detail

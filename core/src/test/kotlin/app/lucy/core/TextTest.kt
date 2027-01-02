@@ -61,6 +61,14 @@ class TextTest {
     }
 
     @Test fun `accent is always readable`() {
+        for (r in 0..255 step 15) for (g in 0..255 step 15) for (b in 0..255 step 15) {
+            val rgb = (r shl 16) or (g shl 8) or b
+            fun mix(a: Int, c: Int) = listOf(16, 8, 0).sumOf { k -> ((a shr k and 255) * 0.55 + (c shr k and 255) * 0.45).toInt() shl k }
+            // The line being sung, the lines around it and the small grey text, on a background from the same cover.
+            val dark = ArtColor.backdrop(rgb, false); val page = ArtColor.backdrop(rgb, true)
+            assertTrue(ArtColor.contrast(mix(0xF3F2EF, ArtColor.clamp(rgb)), dark) >= 7 && ArtColor.contrast(0xABAAB2, dark) >= 4.5 && ArtColor.contrast(0x7F7E89, dark) >= 3, "%06x".format(rgb))
+            assertTrue(ArtColor.contrast(mix(0x17161A, ArtColor.onLight(ArtColor.clamp(rgb))), page) >= 6 && ArtColor.contrast(0x4C4A52, page) >= 4.5 && ArtColor.contrast(0x6A6871, page) >= 4, "%06x".format(rgb))
+        }
         for (rgb in listOf(0x000000, 0xFFFFFF, 0x0000FF, 0xFF0000, 0x102030, 0x00FF00, 0x7F7F7F)) assertTrue(ArtColor.contrast(ArtColor.clamp(rgb), ArtColor.BASE) >= 7, "%06x".format(rgb))
         val sleeve = IntArray(1000) { if (it < 80) 0xFFD03010.toInt() else 0xFF101010.toInt() }
         assertEquals(ArtColor.toHsl(0xD03010)[0], ArtColor.toHsl(ArtColor.extract(sleeve)!!)[0], 3.0)

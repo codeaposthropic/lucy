@@ -187,6 +187,7 @@ private fun LyricSettings() {
     val s by model.settings.collectAsState()
     val l by model.app.lyricsFinder.status.collectAsState()
     val data by model.library.store.state.collectAsState()
+    val listening by model.app.listener.left.collectAsState()
     val missing = data.tracks.count { it.lacksLyrics }
     SectionTitle("Lyrics for your songs", note = when (l.phase) {
         LyricsPhase.LOOKING -> "Working on it, ${l.left} left."
@@ -197,6 +198,7 @@ private fun LyricSettings() {
         else -> if (missing > 0) "${songs(missing)} had no synced lyrics." else "Kept on this phone, so they follow along offline too."
     })
     SwitchRow("Get synced lyrics", "For all songs on this phone, without playing them. From YouTube Music, or else LRCLIB. Goes on with Lucy closed, whenever Android allows it. Lucy sends the song's name and artist.", s.autoLyrics) { on -> model.app.settings.update { it.copy(autoLyrics = on) } }
+    SwitchRow("Listen to my songs", "Lines lyrics up with the voice in each song and fills the albums by mood. Happens on this phone, nothing is sent." + if (listening > 0) " ${if (listening == 1) "1 song" else "$listening songs"} to go." else "", s.listen) { on -> model.app.settings.update { it.copy(listen = on) } }
     if (l.phase == LyricsPhase.TROUBLE) QuietButton("Continue", R.drawable.ic_mic_vocal, Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { model.app.lyricsFinder.resume() }
     else if (l.phase == LyricsPhase.IDLE && missing > 0) QuietButton("Look again", R.drawable.ic_refresh_cw, Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { model.app.lyricsFinder.lookAgain() }
 }

@@ -54,7 +54,7 @@ fun Scrubber(track: Track, modifier: Modifier = Modifier) {
     val demo by model.app.analyzer.demoPeaks.collectAsState()
     val peaks = remember(track.id, track.peaks, demo) { (track.peaks ?: demo[track.id])?.chunked(2)?.map { it.toInt(16) / 255f } }
     val now by model.now.collectAsState()
-    val bars = if (now.clip || now.video) null else peaks
+    val bars = if (now.clip || now.video) null else peaks?.takeIf { it.size >= 20 }
     var drag by remember { mutableFloatStateOf(-1f) }
     val duration = model.duration()
     val fraction = if (drag >= 0) drag else if (duration > 0) (position / duration).toFloat().coerceIn(0f, 1f) else 0f

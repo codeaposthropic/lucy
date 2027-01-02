@@ -43,7 +43,8 @@ fun LibraryData.joined(backup: LibraryData): LibraryData {
         o.copy(
             title = names.title, artist = names.artist, album = names.album, albumArtist = names.albumArtist, namesByHand = names.namesByHand, uri = t.uri, folder = t.folder ?: o.folder, liked = t.liked || o.liked,
             coverFile = cover.coverFile, coverUrl = cover.coverUrl, ownCover = cover.ownCover, coverSearch = cover.coverSearch,
-            peaks = o.peaks ?: t.peaks, bpm = o.bpm ?: t.bpm, beat = if (o.bpm != null) o.beat else t.beat, hasLyrics = t.hasLyrics || o.hasLyrics, lyricSearch = maxOf(t.lyricSearch, o.lyricSearch), addedAt = minOf(t.addedAt, o.addedAt),
+            peaks = o.peaks ?: t.peaks, bpm = o.bpm ?: t.bpm, beat = if (o.bpm != null) o.beat else t.beat, hasLyrics = t.hasLyrics || o.hasLyrics, lyricSearch = maxOf(t.lyricSearch, o.lyricSearch),
+            sound = o.sound ?: t.sound, theme = o.theme ?: t.theme, addedAt = minOf(t.addedAt, o.addedAt),
         )
     } + b.tracks.filter { it.id !in here }
     val ids = joined.mapTo(HashSet()) { it.id }
